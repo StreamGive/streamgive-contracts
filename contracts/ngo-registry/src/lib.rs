@@ -251,29 +251,13 @@ pub struct RegistrationsResumedEvent {
     pub data: (),
 }
 
-#[contracttype]
-#[derive(Clone, Debug, PartialEq)]
-pub struct Ngo {
-    /// The address that registered and owns this NGO entry.
+/// Event emitted when an NGO's country code is set or cleared.
+#[contractevent(topics = ["cntrycode"], data_format = "single-value")]
+#[allow(missing_docs)]
+pub struct CountryCodeSetEvent {
+    #[topic]
     pub owner: Address,
-    /// The display name of the NGO, bounded by `MAX_NGO_NAME_LEN`.
-    pub name: String,
-    /// Whether an admin or approver has approved this entry.
-    pub verified: bool,
-    /// Optional owner-supplied reference to off-chain metadata.
-    pub metadata_uri: Option<String>,
-    /// Optional ledger timestamp at which verification lapses.
-    pub verified_until: Option<u64>,
-/// OR of `CATEGORY_*` constants. `0` means uncategorised. Set via
-/// `set_categories`; locked once the NGO is verified (the owner must
-/// request revocation to change it after approval). Readable via
-/// `categories()` or `get_ngo()`.
-pub categories: u32,
-
-/// Optional pending new owner address. Set by `propose_owner_transfer` and
-/// cleared by `accept_owner_transfer` or `cancel_owner_transfer`. `None` means
-/// no ownership transfer is pending.
-pub pending_owner: Option<Address>,
+    pub country_code: Option<String>,
 }
 
 /// The verification state of an NGO owner address, returned by `verification_status`.
@@ -432,6 +416,9 @@ pub enum Error {
     /// The immediate `upgrade` entry point was called while a non-zero
     /// `upgrade_delay` is configured.
     UpgradeTimelockEnabled = 21,
+    /// The supplied country code is not a valid ISO 3166-1 alpha-2 code
+    /// (must be exactly two ASCII uppercase letters, e.g. "NG").
+    InvalidCountryCode = 22,
     // Error numbers are append-only: never renumber, reuse, or remove a
     // variant. New errors take the next unused number. See
     // docs/UPGRADE_POLICY.md.
@@ -453,6 +440,9 @@ pub const MAX_METADATA_URI_LEN: u32 = 512;
 /// a single page. Caps read footprint, memory, and gas consumption to keep
 /// pagination bounded.
 pub const MAX_LIST_LIMIT: u32 = 50;
+
+// Re-export DAY_IN_LEDGERS so tests that do `use super::*` can reference it.
+pub use common::DAY_IN_LEDGERS;
 
 /// NGO-specific bump and threshold amounts, using the 90-day persistent entry constants.
 const NGO_BUMP_AMOUNT: u32 = PERSISTENT_BUMP_AMOUNT;
@@ -736,6 +726,25 @@ fn validate_metadata_uri(uri: &Option<String>) -> Result<(), Error> {
     if let Some(u) = uri {
         if u.len() > MAX_METADATA_URI_LEN {
             return Err(Error::MetadataUriTooLong);
+        }
+    }
+    Ok(())
+}
+
+/// Validates an optional ISO 3166-1 alpha-2 country code.
+///
+/// `None` is always allowed. `Some` must be exactly two ASCII uppercase
+/// letters (A–Z). Returns `Error::InvalidCountryCode` otherwise.
+fn validate_country_code(code: &Option<String>) -> Result<(), Error> {
+    if let Some(c) = code {
+        if c.len() != 2 {
+            return Err(Error::InvalidCountryCode);
+        }
+        let mut buf = [0u8; 2];
+        let bytes: Bytes = c.into();
+        bytes.copy_into_slice(&mut buf);
+        if !buf[0].is_ascii_uppercase() || !buf[1].is_ascii_uppercase() {
+            return Err(Error::InvalidCountryCode);
         }
     }
     Ok(())
@@ -1317,6 +1326,7 @@ impl NgoRegistry {
             verified_until: None,
             categories: 0,
             pending_owner: None,
+            country_code: None,
         };
         save_ngo(&env, &owner, &ngo);
 
@@ -2682,6 +2692,7 @@ impl NgoRegistry {
             verified_until: ngo.verified_until,
             categories: ngo.categories,
             pending_owner: None,
+            country_code: ngo.country_code.clone(),
         };
 
         // Remove the old entry
@@ -2740,6 +2751,66 @@ impl NgoRegistry {
         extend_instance_ttl(&env);
 
         OwnershipCancelledEvent { owner, data: () }.publish(&env);
+
+        Ok(())
+    }
+
+    /// Sets or clears the ISO 3166-1 alpha-2 country code for the caller's own
+    /// NGO entry. The code must be exactly two ASCII uppercase letters
+    /// (e.g. `"NG"` for Nigeria), or `None` to clear it. Requires the owner's
+    /// auth; the entry must already be registered. Emits a `cntrycode` event
+    /// only when the value actually changes. See issue #445.
+    ///
+    /// # Errors
+    ///
+    /// - `Error::NotRegistered` — no entry exists for `owner`.
+    /// - `Error::InvalidCountryCode` — `code` is `Some` but not exactly two
+    ///   ASCII uppercase letters.
+    ///
+    /// # Examples
+    ///
+    /// ```rust,no_run
+    /// # use soroban_sdk::{testutils::Address as _, Address, Env, String};
+    /// # use ngo_registry::{NgoRegistry, NgoRegistryArgs, NgoRegistryClient};
+    /// # let env = Env::default();
+    /// # env.mock_all_auths();
+    /// # let admin = Address::generate(&env);
+    /// # let contract_id = env.register(NgoRegistry, NgoRegistryArgs::__constructor(&admin));
+    /// # let client = NgoRegistryClient::new(&env, &contract_id);
+    /// # let owner = Address::generate(&env);
+    /// # client.register(&owner, &String::from_str(&env, "Example NGO"));
+    /// let code = Some(String::from_str(&env, "NG"));
+    /// client.set_country_code(&owner, &code);
+    /// assert_eq!(client.get_ngo(&owner).country_code, code);
+    ///
+    /// // Clear it again.
+    /// client.set_country_code(&owner, &None);
+    /// assert_eq!(client.get_ngo(&owner).country_code, None);
+    /// ```
+    pub fn set_country_code(env: Env, owner: Address, code: Option<String>) -> Result<(), Error> {
+        owner.require_auth();
+
+        validate_country_code(&code)?;
+
+        let key = DataKey::Ngo(owner.clone());
+        let mut ngo: Ngo = env
+            .storage()
+            .persistent()
+            .get(&key)
+            .ok_or(Error::NotRegistered)?;
+
+        if ngo.country_code != code {
+            ngo.country_code = code.clone();
+            env.storage().persistent().set(&key, &ngo);
+            extend_instance_ttl(&env);
+            extend_ngo_ttl(&env, &owner);
+
+            CountryCodeSetEvent {
+                owner,
+                country_code: code,
+            }
+            .publish(&env);
+        }
 
         Ok(())
     }
