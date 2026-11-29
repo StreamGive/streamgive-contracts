@@ -1861,6 +1861,100 @@ fn withdraw_and_cancel_on_fully_drained_stream_are_no_ops() {
 }
 
 #[test]
+fn decline_stream_settles_only_new_accrual_and_refunds_the_donor() {
+    let s = setup();
+    let token = &s.token.address;
+    let payout = Address::generate(&s.env);
+    let treasury = Address::generate(&s.env);
+    s.client.set_payout_address(&s.ngo, &payout);
+    s.client.set_treasury(&treasury);
+    s.client.set_fee_bps(&500);
+    s.token_admin.mint(&s.donor, &1_000);
+    let id = s.client.create_stream(&s.donor, &s.ngo, token, &1_000, &10);
+
+    s.env.ledger().with_mut(|l| l.timestamp += 40);
+    assert_eq!(s.client.withdraw(&id), 380);
+    let total_withdrawn = s.client.total_withdrawn();
+    let total_fees = s.client.total_fees_collected();
+    s.env.ledger().with_mut(|l| l.timestamp += 20);
+
+    assert_eq!(s.client.decline_stream(&id), 400);
+    assert_last_event(&s.env, (symbol_short!("decline"), id), (200i128, 400i128));
+    assert_auth_required_from(&s, &s.ngo, "decline_stream");
+
+    let stream = s.client.get_stream(&id);
+    assert_eq!(stream.status, StreamStatus::Declined);
+    assert!(stream.cancelled);
+    assert_eq!(stream.balance, 0);
+    assert_eq!(stream.rate, 0);
+    assert_eq!(stream.withdrawn, 600);
+    assert_eq!(s.client.committed_balance(token), 0);
+    assert_eq!(s.token.balance(&s.donor), 400);
+    assert_eq!(s.token.balance(&payout), 570);
+    assert_eq!(s.token.balance(&s.ngo), 0);
+    assert_eq!(s.token.balance(&treasury), 30);
+    assert_eq!(s.client.total_withdrawn(), total_withdrawn + 200);
+    assert_eq!(s.client.total_fees_collected(), total_fees + 10);
+
+    assert_eq!(
+        s.client.try_decline_stream(&id),
+        Err(Ok(Error::StreamCancelled))
+    );
+    assert_eq!(
+        s.client.try_top_up(&id, &1),
+        Err(Ok(Error::StreamCancelled))
+    );
+    assert_eq!(s.token.balance(&payout), 570);
+    assert_eq!(s.token.balance(&s.donor), 400);
+}
+
+#[test]
+fn decline_stream_refunds_a_paused_stream_without_accruing_during_pause() {
+    let s = setup();
+    let token = &s.token.address;
+    s.token_admin.mint(&s.donor, &1_000);
+    let id = s.client.create_stream(&s.donor, &s.ngo, token, &1_000, &10);
+
+    s.env.ledger().with_mut(|l| l.timestamp += 10);
+    assert_eq!(s.client.pause_stream(&id), 100);
+    s.env.ledger().with_mut(|l| l.timestamp += 50);
+
+    assert_eq!(s.client.decline_stream(&id), 900);
+    assert_last_event(&s.env, (symbol_short!("decline"), id), (0i128, 900i128));
+    assert_eq!(s.client.get_stream(&id).withdrawn, 100);
+    assert_eq!(s.token.balance(&s.ngo), 100);
+    assert_eq!(s.token.balance(&s.donor), 900);
+}
+
+#[test]
+fn decline_stream_respects_vault_pause_and_needs_ngo_authorization() {
+    let s = setup();
+    let token = &s.token.address;
+    s.token_admin.mint(&s.donor, &1_000);
+    let id = s.client.create_stream(&s.donor, &s.ngo, token, &1_000, &10);
+
+    s.client.pause();
+    assert_eq!(
+        s.client.try_decline_stream(&id),
+        Err(Ok(Error::ContractPaused))
+    );
+    s.client.unpause();
+
+    s.env.mock_auths(&[MockAuth {
+        address: &s.donor,
+        invoke: &MockAuthInvoke {
+            contract: &s.client.address,
+            fn_name: "decline_stream",
+            args: (id,).into_val(&s.env),
+            sub_invokes: &[],
+        },
+    }]);
+    assert!(s.client.try_decline_stream(&id).is_err());
+    assert_eq!(s.client.committed_balance(token), 1_000);
+    assert_eq!(s.client.get_stream(&id).status, StreamStatus::Active);
+}
+
+#[test]
 fn cancel_stream_twice_is_harmless() {
     let s = setup();
     s.token_admin.mint(&s.donor, &1_000);

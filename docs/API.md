@@ -70,6 +70,7 @@ abort the invocation.
 | `withdraw_batch` | `stream_ids: Vec<u64>` / `Result<Vec<i128>, Error>` | one NGO / payout authorizer | `StreamNotFound`, `NothingToWithdraw`, `MixedNgo`, `DuplicateStreamId`, `ContractPaused`, `StreamPaused` | one `withdraw` per settled stream, `drained` per emptied stream |
 | `withdraw_all` | `ngo: Address, start: u32, limit: u32` / `Result<WithdrawAllPage, Error>` | NGO / payout authorizer | `NothingToWithdraw`, `ContractPaused`, `StreamNotFound` | `withdraw`, `drained` |
 | `cancel_stream` | `stream_id: u64` / `Result<i128, Error>` | donor | `StreamNotFound`, `StreamCancelled`, `ContractPaused` | `cancel` |
+| `decline_stream` | `stream_id: u64` / `Result<i128, Error>` (donor refund) | NGO | `StreamNotFound`, `StreamCancelled`, `ContractPaused`, `ArithmeticOverflow` | `decline` |
 | `rescue_stream` | `stream_id: u64` / `Result<i128, Error>` | admin, vault paused | `NotPaused`, `StreamNotFound`, `StreamCancelled`, `AdminRenounced` | `rescue` |
 | `top_up` | `stream_id: u64, amount: i128` / `Result<(), Error>` | donor | `InvalidAmount`, `StreamNotFound`, `StreamCancelled`, `ContractPaused`, `ArithmeticOverflow` | `topup` |
 | `modify_rate` | `stream_id: u64, new_rate: i128` / `Result<(), Error>` | donor | `InvalidAmount`, `StreamNotFound`, `StreamCancelled`, `ContractPaused`, `RateTooHigh`, `StreamTooShort` | `ratemod` |

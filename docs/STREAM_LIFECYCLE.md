@@ -24,8 +24,8 @@ Key concepts:
   `created_at` (fixed), `start` (the cliff — accrual never runs before it),
   `last_update` (moves on every checkpoint), `memo` (the donor's optional
   tag, at most `MAX_MEMO_BYTES` (32) bytes, empty when none was supplied —
-  issue #341), `status` (`Active`, `Drained`, or `Cancelled`), and
-  `cancelled` (`bool`).
+  issue #341), `status` (`Active`, `Paused`, `Drained`, `Cancelled`, or
+  `Declined`), and `cancelled` (the permanent-closure flag).
 - Nothing moves between checkpoints: accrual is computed lazily as
   `min(rate × elapsed, balance)` (see `math::accrued`), where `elapsed` is
   measured from `max(last_update, start)`.
@@ -271,6 +271,15 @@ sequenceDiagram
     deactivate Vault
 ```
 
+## Fork: NGO declines a stream
+
+The current NGO owner can call `decline_stream` while the vault is unpaused.
+The vault settles any remaining accrual to the configured NGO payout address,
+applies the usual protocol fee, and refunds the rest to the donor. A paused
+stream has no additional accrual. The stored stream becomes `Declined`, with
+its terminal flag set, and cannot be topped up or resumed. The `decline`
+event reports the gross accrual and donor refund.
+
 ## Fork: sweep an NGO's streams (`withdraw_all`)
 
 `withdraw_all` collects from an NGO's streams a bounded page at a time without
@@ -433,16 +442,20 @@ stateDiagram-v2
     Drained --> Active: top_up
     Active --> Cancelled: cancel_stream / rescue_stream (paused)
     Drained --> Cancelled: cancel_stream / rescue_stream (paused)
+    Active --> Declined: decline_stream
+    Paused --> Declined: decline_stream
+    Drained --> Declined: decline_stream
     Cancelled --> [*]
+    Declined --> [*]
 ```
 
 `Active` is the normal state, `Drained` means `balance` reached zero without
-cancellation (and can return to `Active` via `top_up`), and `Cancelled` is
-terminal. `pause` / `unpause` (admin-only) block `create_stream`, `withdraw`,
-`withdraw_batch`, `withdraw_all`, `top_up`, `modify_rate`, and `transfer_stream`
-globally,
-leave `cancel_stream` available so donors can always recover their remaining
-funds, and unlock `rescue_stream` for admin incident response.
+cancellation (and can return to `Active` via `top_up`). `Cancelled` and
+`Declined` are terminal. `pause` / `unpause` (admin-only) block `create_stream`,
+`withdraw`, `withdraw_batch`, `withdraw_all`, `top_up`, `modify_rate`,
+`transfer_stream`, and `decline_stream` globally. Donors can still recover
+their remaining funds with `cancel_stream`. Admins can use `rescue_stream`
+during incident response.
 
 ## See also
 

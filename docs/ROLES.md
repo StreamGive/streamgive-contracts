@@ -74,6 +74,7 @@ for what works while the vault is paused, and the
 | `pause_stream` | Donor | The stream's donor. |
 | `resume_stream` | Donor | The stream's donor. |
 | `cancel_stream` | Donor | The stream's donor. Works while the vault is paused. |
+| `decline_stream` | NGO | The stream's current NGO owner authorizes the decline. Requires an unpaused vault. |
 | `cancel_streams` | Donor | Every listed stream must belong to the same donor, which signs once. All-or-nothing. Works while the vault is paused. |
 | `withdraw` | NGO | The stream's NGO. |
 | `withdraw_batch` | NGO | All streams must share one NGO, which signs. |
