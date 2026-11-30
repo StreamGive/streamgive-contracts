@@ -136,6 +136,16 @@ pub struct ToppedUpEvent {
     pub settled: i128,
 }
 
+/// Emitted when a donor returns unspent balance without closing a stream.
+#[contractevent(topics = ["reduce"], data_format = "vec")]
+#[allow(missing_docs)]
+pub struct BalanceReducedEvent {
+    #[topic]
+    pub stream_id: u64,
+    pub amount: i128,
+    pub remaining_balance: i128,
+}
+
 /// Event emitted when a stream's per-second rate is modified.
 #[contractevent(topics = ["ratemod"], data_format = "vec")]
 #[allow(missing_docs)]
@@ -407,7 +417,6 @@ pub struct NgoRecord {
 trait NgoRegistryInterface {
     fn get_ngo(env: Env, owner: Address) -> NgoRecord;
     fn ngo_count(env: Env) -> u64;
-}
 }
 
 /// A single donor -> NGO streaming donation.
@@ -4486,6 +4495,58 @@ create_stream_inner(
         }
         .publish(&env);
 
+        Ok(())
+    }
+
+    /// Return unspent balance to the donor while keeping the stream active.
+    /// Accrued funds are paid to the NGO before the reduction is applied.
+    pub fn reduce_balance(env: Env, stream_id: u64, amount: i128) -> Result<(), Error> {
+        require_not_paused(&env)?;
+        if amount <= 0 {
+            return Err(Error::InvalidAmount);
+        }
+
+        let mut stream = load_stream(&env, stream_id)?;
+        stream.donor.require_auth();
+        if stream.cancelled {
+            return Err(Error::StreamCancelled);
+        }
+        if stream.status == StreamStatus::Paused {
+            return Err(Error::StreamPaused);
+        }
+
+        let now = env.ledger().timestamp();
+        settle_core(&env, &mut stream, now)?;
+        if stream.status != StreamStatus::Active || amount >= stream.balance {
+            return Err(Error::InvalidAmount);
+        }
+        let remaining_balance = stream
+            .balance
+            .checked_sub(amount)
+            .ok_or(Error::ArithmeticOverflow)?;
+        if depletes_before_min_duration(
+            remaining_balance,
+            stream.rate,
+            min_duration_seconds(&env),
+        ) {
+            return Err(Error::StreamTooShort);
+        }
+
+        stream.balance = remaining_balance;
+        stream.last_update = now;
+        save_stream(&env, stream_id, &stream);
+        extend_instance_ttl(&env);
+        update_donor_totals(&env, &stream.donor, &stream.token, -amount, 0)?;
+        add_committed(&env, &stream.token, -amount)?;
+
+        let token_client = token::Client::new(&env, &stream.token);
+        token_client.transfer(&env.current_contract_address(), &stream.donor, &amount);
+        BalanceReducedEvent {
+            stream_id,
+            amount,
+            remaining_balance,
+        }
+        .publish(&env);
         Ok(())
     }
 
