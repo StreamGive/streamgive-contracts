@@ -48,8 +48,8 @@ fn assert_last_event<T: IntoVal<Env, Val>, D: IntoVal<Env, Val>>(env: &Env, topi
 /// last one (issue #344).
 fn count_events_with_topic(env: &Env, topic0: Symbol) -> u32 {
     let all = env.events().all();
-    let topic0: Val = topic0.into_val(env);
-    let expected = ScVal::try_from_val(env, &topic0).unwrap();
+let topic0: Val = topic0.into_val(env);
+let expected = ScVal::try_from_val(env, &topic0).unwrap();
     all.events()
         .iter()
         .filter(|event| {
@@ -6879,6 +6879,7 @@ fn withdraw_batch_at_max_size_stays_within_resource_budget() {
     // 2. Network protocol changes have room to adjust limits
     // 3. Contract upgrades with minor logic additions stay safe
     s.env.cost_estimate().budget().reset_unlimited();
+    s.env.budget().reset_unlimited();
 
     // Execute the batch withdrawal with enforced budget
     let amounts = s.client.withdraw_batch(&stream_ids);
@@ -6892,9 +6893,10 @@ fn withdraw_batch_at_max_size_stays_within_resource_budget() {
     // Check resource usage
     let cpu_insns = s.env.cost_estimate().budget().cpu_instruction_cost();
     let mem_bytes = s.env.cost_estimate().budget().memory_bytes_cost();
+    let cpu_insns = s.env.budget().cpu_instruction_cost();
+    let mem_bytes = s.env.budget().memory_bytes_cost();
 
     // Document current usage for future reference
-    // If these assertions fail, it means withdraw_batch resource usage has increased
     // and MAX_BATCH_WITHDRAW_STREAMS may need to be reduced, or the implementation
     // needs optimization.
     //
@@ -6917,6 +6919,12 @@ fn withdraw_batch_at_max_size_stays_within_resource_budget() {
          This may cause on-chain failures. Consider optimizing or reducing MAX_BATCH_WITHDRAW_STREAMS.",
         mem_bytes,
         MAX_MEMORY_BYTES
+    );
+
+    // Log actual usage for visibility in test output
+    println!(
+        "withdraw_batch resource usage for {} streams: CPU={} instructions, Memory={} bytes",
+        MAX_BATCH_WITHDRAW_STREAMS, cpu_insns, mem_bytes
     );
 }
 
@@ -8906,6 +8914,23 @@ fn resume_fixture(s: &Setup<'_>) -> u64 {
         .create_stream(&s.donor, &s.ngo, &s.token.address, &1_000, &10)
 }
 
+// =============================================================================
+// Accrual stops while a stream is paused (issue #450)
+// =============================================================================
+
+/// Moves the ledger clock forward by `secs`.
+fn advance(env: &Env, secs: u64) {
+    env.ledger().with_mut(|l| l.timestamp += secs);
+}
+
+/// A 1_000-token stream at 10/s, so every amount in the pause tests below is
+/// `10 * seconds` and easy to check by eye.
+fn paused_test_stream(s: &Setup) -> u64 {
+    s.token_admin.mint(&s.donor, &1_000);
+    s.client
+        .create_stream(&s.donor, &s.ngo, &s.token.address, &1_000, &10)
+}
+
 #[test]
 fn resume_stream_on_a_paused_stream_reactivates_it_without_accruing_paused_time() {
     let s = setup();
@@ -9092,6 +9117,20 @@ fn paused_test_stream(s: &Setup) -> u64 {
     s.token_admin.mint(&s.donor, &1_000);
     s.client
         .create_stream(&s.donor, &s.ngo, &s.token.address, &1_000, &10)
+    // Pause before the cliff: settle accrues nothing (stream hasn't started).
+    assert_eq!(s.client.pause_stream(&stream_id), 0);
+    assert_eq!(s.client.get_stream(&stream_id).status, StreamStatus::Paused);
+
+    // Resume the paused stream.
+    s.client.resume_stream(&stream_id);
+
+    // The start (cliff) must be preserved; last_update moves to now (1_000).
+    let stream = s.client.get_stream(&stream_id);
+    assert_eq!(stream.status, StreamStatus::Active);
+    assert_eq!(stream.start, start);
+    assert_eq!(stream.last_update, 1_000);
+    // No time has passed since the stream started, so nothing is payable yet.
+    assert_eq!(s.client.pending_accrual(&stream_id), 0);
 }
 
 #[test]
@@ -9213,9 +9252,98 @@ fn a_cliff_stream_paused_before_its_start_accrues_from_the_resume_time() {
         s.client
             .create_stream_with_start(&s.donor, &s.ngo, &s.token.address, &1_000, &10, &start);
 
+    // Pause and resume while the cliff is still ahead: nothing is paid out.
+    s.env.ledger().with_mut(|l| l.timestamp = 1_400);
+    s.client.resume_stream(&stream_id);
+
+    let resumed = s.client.get_stream(&stream_id);
+    assert_eq!(resumed.status, StreamStatus::Active);
+    assert_eq!(resumed.balance, 1_000);
+    assert_eq!(resumed.start, start);
+    assert_eq!(s.client.pending_accrual(&stream_id), 0);
+
+    // Still before the cliff after resuming; accrual begins only at `start`.
+    s.env.ledger().with_mut(|l| l.timestamp = 1_900);
+    assert_eq!(s.client.pending_accrual(&stream_id), 0);
+    s.env.ledger().with_mut(|l| l.timestamp = 2_050);
+    assert_eq!(s.client.pending_accrual(&stream_id), 500);
+}
+#[test]
+fn fee_plus_net_equals_accrued(
+    rate in 1i128..=1_000_000i128,
+    elapsed in 1u64..=86_400u64,
+    balance in 1_000i128..=1_000_000_000i128,
+    fee_bps in 0u32..=1_000u32,
+) {
+    let s = setup();
+    s.token_admin.mint(&s.donor, &balance);
+
+    let treasury = Address::generate(&s.env);
+    s.client.set_treasury(&treasury);
+    s.client.set_fee_bps(&fee_bps);
+
+    let stream_id = s.client.create_stream(
+        &s.donor,
+        &s.ngo,
+        &s.token.address,
+        &balance,
+        &rate,
+    );
+
+    s.env.ledger().with_mut(|l| l.timestamp += elapsed);
+
+    let accrued = s.client.pending_accrual(&stream_id);
+    let net = s.client.withdraw(&stream_id);
+    let fee_balance = s.token.balance(&treasury);
+
+    prop_assert_eq!(fee_balance + net, accrued);
+    prop_assert!(fee_balance >= 0);
+    prop_assert!(net >= 0);
+    prop_assert!(accrued >= 0);
+    prop_assert!(net <= accrued);
+}
+}
+
+// =============================================================================
+// Tests for accrual after very long elapsed times (Issue 2)
+// =============================================================================
+
+#[test]
+fn resume_stream_requires_the_donors_auth() {
+    let s = setup();
+    let stream_id = resume_fixture(&s);
+    s.env.ledger().with_mut(|l| l.timestamp += 10);
+    s.client.pause_stream(&stream_id);
+
+    // Only an unrelated account authorises the call: the donor's auth is missing.
+    let attacker = Address::generate(&s.env);
+    s.env.mock_auths(&[MockAuth {
+        address: &attacker,
+        invoke: &MockAuthInvoke {
+            contract: &s.client.address,
+            fn_name: "resume_stream",
+            args: (stream_id,).into_val(&s.env),
+            sub_invokes: &[],
+        },
+    }]);
+    assert!(s.client.try_resume_stream(&stream_id).is_err());
+    assert_eq!(s.client.get_stream(&stream_id).status, StreamStatus::Paused);
+
+    // The donor's own auth is accepted, and is the one the contract asks for.
+    s.env.mock_auths(&[MockAuth {
+        address: &s.donor,
+        invoke: &MockAuthInvoke {
+            contract: &s.client.address,
+            fn_name: "resume_stream",
+            args: (stream_id,).into_val(&s.env),
+            sub_invokes: &[],
+        },
+    }]);
+    s.client.resume_stream(&stream_id);
+    assert_eq!(s.env.auths()[0].0, s.donor);
+    assert_eq!(s.client.get_stream(&stream_id).status, StreamStatus::Active);
     advance(&s.env, 10);
     assert_eq!(s.client.pause_stream(&stream_id), 0);
-
     // Sit paused until well after the cliff would have passed.
     s.env.ledger().with_mut(|l| l.timestamp = start + 50);
     assert_eq!(s.client.pending_accrual(&stream_id), 0);
@@ -9235,14 +9363,19 @@ mod proptest_committed_balance {
     use proptest::prelude::*;
     use proptest::test_runner::TestCaseResult;
 
-    #[derive(Debug, Clone)]
-    enum Action {
-        Create { deposit: i128, rate: i128 },
-        TopUp { slot: usize, amount: i128 },
-        Withdraw { slot: usize },
-        Cancel { slot: usize },
-        Transfer { slot: usize },
-    }
+let rate = i128::MAX / 2;
+let stream_id = s
+    .client
+    .create_stream(&s.donor, &s.ngo, &s.token.address, &balance, &rate);
+
+#[derive(Debug, Clone)]
+enum Action {
+    Create { deposit: i128, rate: i128 },
+    TopUp { slot: usize, amount: i128 },
+    Withdraw { slot: usize },
+    Cancel { slot: usize },
+    Transfer { slot: usize },
+}
 
     #[derive(Debug, Clone)]
     struct Step {

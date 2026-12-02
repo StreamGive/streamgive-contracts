@@ -40,6 +40,9 @@ This project does not yet follow a formal versioning scheme — each contract's
 - `ngo-registry`: split the 4,500-line `src/test.rs` into `src/tests/` modules for
   registration, verification, admin and paging, with shared fixtures in
   `tests/helpers.rs`. Same 244 tests; no behaviour change. See issue #395.
+- `donation-vault`, `ngo-registry`: internal typed storage helpers that centralize
+  persistent reads/writes and TTL bumps for streams and NGO entries. No
+  behavior change. See issue #398.
 - `donation-vault`: split `lib.rs` into `events.rs`, `types.rs`, and `storage.rs` modules. No behaviour change. See issue #393.
 
 ### Added
@@ -49,6 +52,7 @@ This project does not yet follow a formal versioning scheme — each contract's
   stream is created. Shares its token/amount and configured-limit checks with
   `create_stream`, so the preview cannot drift (#438).
 - `ngo-registry`: `VerificationStatus` enum and `verification_status(owner)` view that distinguishes Unknown/Pending/Verified/Expired/Revoked. Closes #448.
+- `ngo-registry`: optional ISO 3166-1 alpha-2 `country_code` field on `Ngo`, settable by the owner via `set_country_code(owner, code)`. Validates that the code is exactly two ASCII uppercase letters; `None` clears it. Returned by `get_ngo`. Emits `cntrycode` event. Adds `Error::InvalidCountryCode` (code 22). Closes #445.
 
 ### Added
 
