@@ -364,7 +364,7 @@ currently allocated up to code 41. See [docs/UPGRADE_POLICY.md](docs/UPGRADE_POL
 
 ### `ngo-registry`
 
-Codes 1–15 are the full `Error` enum. The same append-only rule applies. Admin-gated entry points first call
+Codes 1–22 are the full `Error` enum. The same append-only rule applies. Admin-gated entry points first call
 `require_admin`, and the review entry points first call `require_approver`, so they can also return
 `NotInitialized` or `NotApprover`. The admin is an implicit approver: the
 registry keeps an admin-managed list of additional addresses permitted to
