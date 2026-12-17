@@ -19,7 +19,6 @@ Point your repository's `core.hooksPath` to the `scripts/hooks` directory:
 
 ```sh
 git config core.hooksPath scripts/hooks
-chmod +x scripts/hooks/pre-commit
 ```
 
 ### Option 2: Copy to `.git/hooks`
