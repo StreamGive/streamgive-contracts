@@ -65,6 +65,7 @@ abort the invocation.
 | `create_stream` | `donor, ngo, token: Address, deposit, rate: i128` / `Result<u64, Error>` | donor | `InvalidAmount`, `DepositTooLow`, `StreamLimitExceeded`, `NgoNotVerified`, `ContractPaused`, `SelfStream`, `InvalidNgo`, `InvalidToken`, `RateTooHigh`, `StreamTooShort`, `ArithmeticOverflow` | `created` |
 | `create_stream_with_start` | above plus `start: u64` / `Result<u64, Error>` | donor | above plus `StartTooFar` | `created` |
 | `create_stream_with_memo` | above plus `memo: Bytes` / `Result<u64, Error>` | donor | above plus `MemoTooLong` | `created` |
+| `set_memo` | `stream_id: u64, memo: Bytes` / `Result<(), Error>` | donor | `StreamNotFound`, `StreamCancelled`, `MemoTooLong` | `memoset` |
 | `pause_stream` | `stream_id: u64` / `Result<i128, Error>` | donor | `StreamNotFound`, `StreamAlreadyPaused`, `StreamCancelled` | `streampause`, `drained` when applicable |
 | `resume_stream` | `stream_id: u64` / `Result<(), Error>` | donor | `StreamNotFound`, `StreamNotPaused`, `StreamCancelled` | `streamresume` |
 | `withdraw` | `stream_id: u64` / `Result<i128, Error>` | NGO / payout authorizer | `StreamNotFound`, `NothingToWithdraw`, `ContractPaused`, `StreamPaused`, `StreamCancelled` | `withdraw`, `drained` |
@@ -116,8 +117,10 @@ returns `NotRegistered`; boolean/list views return empty/false for absent data.
 | `list_ngos_page` | `start: u32, limit: u32` / `NgoOwnerPage` | none | — | — |
 | `update_name` | `owner: Address, name: String` / `Result<(), Error>` | owner | `NotRegistered`, `AlreadyVerified`, `InvalidName`, `NameTooLong` | `renamed` |
 | `set_metadata_uri` | `owner: Address, metadata_uri: Option<String>` / `Result<(), Error>` | owner | `NotRegistered`, `MetadataUriTooLong` | `metadata` |
+| `set_country_code` | `owner: Address, code: Option<String>` / `Result<(), Error>` | owner | `InvalidCountryCode`, `NotRegistered` | `cntrycode` |
 | `metadata_uri` | `owner: Address` / `Option<String>` | none | — | — |
 | `get_ngo` | `owner: Address` / `Result<Ngo, Error>` | none | `NotRegistered` | — |
+| `owner_by_name` | `name: String` / `Option<Address>` | none | — | — |
 | `is_verified` | `owner: Address` / `bool` | none | — | — |
 | `ngo_count` | none / `u64` | none | — | — |
 | `verified_count` | none / `u64` | none | — | — |
