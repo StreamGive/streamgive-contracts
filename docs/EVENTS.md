@@ -268,6 +268,16 @@ point on, and does not alter entries already approved.
 | Topics | `("verperiod",)` |
 | Data | `verify_period: u64` |
 
+### `cntrycode`
+
+Emitted by `set_country_code` when a registered NGO sets or clears its ISO
+3166-1 alpha-2 country code.
+
+| | |
+|---|---|
+| Topics | `("cntrycode", owner: Address)` |
+| Data | `country_code: Option<String>` |
+
 ## `donation-vault`
 
 ### `init`
