@@ -812,3 +812,13 @@ stream limit.
 |---|---|
 | Topics | `("maxdepclr",)` |
 | Data | `()` (no payload) |
+
+### `reduce`
+
+Emitted by `reduce_balance` when a donor reduces a stream's unspent balance
+without closing the stream.
+
+| | |
+|---|---|
+| Topics | `("reduce", stream_id: u64)` |
+| Data | `(amount: i128, remaining_balance: i128)` |
