@@ -313,7 +313,7 @@ the numeric code below (e.g. a failed `try_withdraw` surfacing `Error(5)`).
 ### `donation-vault`
 
 Codes are append-only and never renumbered; the `donation-vault` enum is
-currently allocated up to code 41. See [docs/UPGRADE_POLICY.md](docs/UPGRADE_POLICY.md). "Admin-gated" entry points first call
+currently allocated up to code 45. See [docs/UPGRADE_POLICY.md](docs/UPGRADE_POLICY.md). "Admin-gated" entry points first call
 `require_admin`, so they can also return `NotInitialized` (no admin) or
 `AdminRenounced`.
 
