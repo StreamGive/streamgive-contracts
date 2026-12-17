@@ -792,3 +792,23 @@ again from the resume time; time spent paused does not accrue.
 |---|---|
 | Topics | `("strmresume", stream_id: u64)` |
 | Data | `()` (no payload) |
+
+### `maxdep`
+
+Emitted by `set_max_deposit` when the admin configures the maximum deposit per
+stream.
+
+| | |
+|---|---|
+| Topics | `("maxdep",)` |
+| Data | `max_deposit: i128` |
+
+### `maxdepclr`
+
+Emitted by `clear_max_deposit` when the admin clears the maximum deposit per
+stream limit.
+
+| | |
+|---|---|
+| Topics | `("maxdepclr",)` |
+| Data | `()` (no payload) |
