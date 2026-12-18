@@ -34,6 +34,10 @@ This project does not yet follow a formal versioning scheme — each contract's
 - CI: raise the wasm size budgets to 104 KiB (`ngo_registry`) and 176 KiB
   (`donation_vault`). Both contracts had grown past their limits while the build was
   broken and the check never ran.
+- `ngo-registry`, `donation-vault`: move the remaining `set_country_code`, NGO
+  owner transfer, `owner_by_name`, TTL, and `reduce_balance` tests into the
+  compiled test suites so they run under `cargo test`. Closes #583, #584, #585
+  and #586.
 
 ### Changed
 

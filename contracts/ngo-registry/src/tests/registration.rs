@@ -1,13 +1,15 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Tests for registering, renaming, describing and leaving the registry:
 //! `register`, `unregister`, `update_name`, name validation and uniqueness,
-//! `owner_by_name`, metadata URIs, categories, `bump_ngo_ttl` and owner transfer.
+//! `owner_by_name`, metadata URIs, categories, country code, `bump_ngo_ttl` and
+//! owner transfer.
 
 use super::helpers::*;
 use crate::*;
+use common::{DAY_IN_LEDGERS, INSTANCE_LIFETIME_THRESHOLD};
 use soroban_sdk::testutils::storage::Persistent as _;
 use soroban_sdk::testutils::{
-    Address as _, AuthorizedFunction, Events as _, MockAuth, MockAuthInvoke,
+    Address as _, AuthorizedFunction, Events as _, Ledger as _, MockAuth, MockAuthInvoke,
 };
 use soroban_sdk::{symbol_short, vec, IntoVal, Symbol, Val, Vec};
 
@@ -69,6 +71,19 @@ fn get_unregistered_ngo_fails() {
 fn register_bumps_instance_and_ngo_ttl() {
     let (env, client, _admin) = setup();
     let owner = Address::generate(&env);
+    client.register(&owner, &String::from_str(&env, "Red Cross"));
+
+    assert_ttls_bumped(&env, &client, &owner);
+}
+
+#[test]
+fn register_bumps_instance_and_ngo_ttl_roles() {
+    let (env, client, _admin) = setup();
+    let owner = Address::generate(&env);
+    env.ledger()
+        .with_mut(|l| l.sequence_number += 2 * DAY_IN_LEDGERS);
+    assert!(instance_ttl(&env, &client) < INSTANCE_LIFETIME_THRESHOLD);
+
     client.register(&owner, &String::from_str(&env, "Red Cross"));
 
     assert_ttls_bumped(&env, &client, &owner);
@@ -856,6 +871,33 @@ fn owner_by_name_lets_a_name_be_reused_after_the_owner_leaves() {
 }
 
 #[test]
+fn owner_by_name_keeps_the_first_claimant_when_names_collide() {
+    let (env, client, _admin) = setup();
+    let first = Address::generate(&env);
+    let second = Address::generate(&env);
+    client.register(&first, &name_of(&env, "Red Cross"));
+
+    // A second claimant for the same canonical name is rejected, so the
+    // original owner keeps the name index entry.
+    assert_eq!(
+        client.try_register(&second, &name_of(&env, "  red cross  ")),
+        Err(Ok(Error::NameTaken))
+    );
+    assert_eq!(
+        client.owner_by_name(&name_of(&env, "Red Cross")),
+        Some(first.clone())
+    );
+
+    // The rejected claimant never owned the name and cannot clear it.
+    client.update_name(&first, &name_of(&env, "Red Cross International"));
+    assert_eq!(client.owner_by_name(&name_of(&env, "Red Cross")), None);
+    assert_eq!(
+        client.owner_by_name(&name_of(&env, "Red Cross International")),
+        Some(first)
+    );
+}
+
+#[test]
 fn owner_by_name_index_survives_a_swap_and_pop_removal() {
     let (env, client, _admin) = setup();
     let a = Address::generate(&env);
@@ -1365,6 +1407,218 @@ fn set_categories_can_be_updated_multiple_times_before_verification() {
     assert_eq!(client.categories(&owner), CATEGORY_ENVIRONMENT);
 }
 
+// ── Country code ──────────────────────────────────────────────────────────────
+
+#[test]
+fn register_defaults_country_code_to_none() {
+    let (env, client, _admin) = setup();
+    let owner = Address::generate(&env);
+    client.register(&owner, &String::from_str(&env, "Example NGO"));
+
+    assert_eq!(client.get_ngo(&owner).country_code, None);
+}
+
+#[test]
+fn get_ngo_returns_country_code() {
+    let (env, client, _admin) = setup();
+    let owner = Address::generate(&env);
+    let name = String::from_str(&env, "Example NGO");
+    client.register(&owner, &name);
+
+    let code = Some(String::from_str(&env, "US"));
+    client.set_country_code(&owner, &code);
+
+    let ngo = client.get_ngo(&owner);
+    assert_eq!(ngo.country_code, code);
+}
+
+#[test]
+fn set_country_code_stores_valid_code_and_publishes_event() {
+    let (env, client, _admin) = setup();
+    let owner = Address::generate(&env);
+    client.register(&owner, &String::from_str(&env, "Example NGO"));
+
+    let code = Some(String::from_str(&env, "NG"));
+    client.set_country_code(&owner, &code);
+
+    assert_eq!(
+        env.events().all(),
+        vec![
+            &env,
+            (
+                client.address.clone(),
+                (symbol_short!("cntrycode"), owner.clone()).into_val(&env),
+                code.clone().into_val(&env),
+            ),
+        ]
+    );
+    assert_eq!(client.get_ngo(&owner).country_code, code);
+}
+
+#[test]
+fn set_country_code_clears_with_none() {
+    let (env, client, _admin) = setup();
+    let owner = Address::generate(&env);
+    client.register(&owner, &String::from_str(&env, "Example NGO"));
+    client.set_country_code(&owner, &Some(String::from_str(&env, "NG")));
+
+    client.set_country_code(&owner, &None);
+
+    assert_eq!(
+        env.events().all(),
+        vec![
+            &env,
+            (
+                client.address.clone(),
+                (symbol_short!("cntrycode"), owner.clone()).into_val(&env),
+                None::<String>.into_val(&env),
+            ),
+        ]
+    );
+    assert_eq!(client.get_ngo(&owner).country_code, None);
+}
+
+#[test]
+fn set_country_code_no_event_when_unchanged() {
+    let (env, client, _admin) = setup();
+    let owner = Address::generate(&env);
+    client.register(&owner, &String::from_str(&env, "Example NGO"));
+    let code = Some(String::from_str(&env, "GB"));
+    client.set_country_code(&owner, &code);
+
+    // Setting the same value again must not emit an event.
+    client.set_country_code(&owner, &code);
+
+    assert_eq!(env.events().all().events().len(), 0);
+}
+
+#[test]
+fn set_country_code_rejects_lowercase() {
+    let (env, client, _admin) = setup();
+    let owner = Address::generate(&env);
+    client.register(&owner, &String::from_str(&env, "Example NGO"));
+
+    let result = client.try_set_country_code(&owner, &Some(String::from_str(&env, "ng")));
+
+    assert_eq!(result, Err(Ok(Error::InvalidCountryCode)));
+    assert_eq!(client.get_ngo(&owner).country_code, None);
+}
+
+#[test]
+fn set_country_code_rejects_mixed_case() {
+    let (env, client, _admin) = setup();
+    let owner = Address::generate(&env);
+    client.register(&owner, &String::from_str(&env, "Example NGO"));
+
+    let result = client.try_set_country_code(&owner, &Some(String::from_str(&env, "Ng")));
+
+    assert_eq!(result, Err(Ok(Error::InvalidCountryCode)));
+}
+
+#[test]
+fn set_country_code_rejects_single_letter() {
+    let (env, client, _admin) = setup();
+    let owner = Address::generate(&env);
+    client.register(&owner, &String::from_str(&env, "Example NGO"));
+
+    let result = client.try_set_country_code(&owner, &Some(String::from_str(&env, "N")));
+
+    assert_eq!(result, Err(Ok(Error::InvalidCountryCode)));
+}
+
+#[test]
+fn set_country_code_rejects_three_letters() {
+    let (env, client, _admin) = setup();
+    let owner = Address::generate(&env);
+    client.register(&owner, &String::from_str(&env, "Example NGO"));
+
+    let result = client.try_set_country_code(&owner, &Some(String::from_str(&env, "NGA")));
+
+    assert_eq!(result, Err(Ok(Error::InvalidCountryCode)));
+}
+
+#[test]
+fn set_country_code_rejects_digits() {
+    let (env, client, _admin) = setup();
+    let owner = Address::generate(&env);
+    client.register(&owner, &String::from_str(&env, "Example NGO"));
+
+    let result = client.try_set_country_code(&owner, &Some(String::from_str(&env, "N1")));
+
+    assert_eq!(result, Err(Ok(Error::InvalidCountryCode)));
+}
+
+#[test]
+fn set_country_code_rejects_empty_string() {
+    let (env, client, _admin) = setup();
+    let owner = Address::generate(&env);
+    client.register(&owner, &String::from_str(&env, "Example NGO"));
+
+    let result = client.try_set_country_code(&owner, &Some(String::from_str(&env, "")));
+
+    assert_eq!(result, Err(Ok(Error::InvalidCountryCode)));
+}
+
+#[test]
+fn set_country_code_for_unregistered_ngo_fails() {
+    let (env, client, _admin) = setup();
+    let stranger = Address::generate(&env);
+
+    let result = client.try_set_country_code(&stranger, &Some(String::from_str(&env, "NG")));
+
+    assert_eq!(result, Err(Ok(Error::NotRegistered)));
+}
+
+#[test]
+fn set_country_code_requires_owner_auth() {
+    let (env, client, _admin) = setup();
+    let owner = Address::generate(&env);
+    client.register(&owner, &String::from_str(&env, "Example NGO"));
+    client.set_country_code(&owner, &Some(String::from_str(&env, "NG")));
+
+    let auths = env.auths();
+    assert_eq!(auths.len(), 1);
+    let (address, invocation) = &auths[0];
+    assert_eq!(address, &owner);
+    match &invocation.function {
+        AuthorizedFunction::Contract((contract, function, _)) => {
+            assert_eq!(contract, &client.address);
+            assert_eq!(function, &Symbol::new(&env, "set_country_code"));
+        }
+        _ => panic!("expected a contract invocation"),
+    }
+}
+
+#[test]
+fn set_country_code_allowed_after_verification() {
+    let (env, client, admin) = setup();
+    let owner = Address::generate(&env);
+    client.register(&owner, &String::from_str(&env, "Example NGO"));
+    client.approve_ngo(&admin, &owner);
+
+    // Unlike name or categories, the country code is not locked by verification.
+    let code = Some(String::from_str(&env, "GB"));
+    client.set_country_code(&owner, &code);
+
+    let ngo = client.get_ngo(&owner);
+    assert!(ngo.verified);
+    assert_eq!(ngo.country_code, code);
+}
+
+#[test]
+fn set_country_code_all_valid_two_letter_uppercase_accepted() {
+    // Spot-check a handful of real ISO 3166-1 alpha-2 codes.
+    let (env, client, _admin) = setup();
+    let owner = Address::generate(&env);
+    client.register(&owner, &String::from_str(&env, "Example NGO"));
+
+    for code_str in ["US", "GB", "DE", "FR", "ZA", "JP", "AU", "BR", "IN", "CN"] {
+        let code = Some(String::from_str(&env, code_str));
+        client.set_country_code(&owner, &code);
+        assert_eq!(client.get_ngo(&owner).country_code, code);
+    }
+}
+
 // ── Owner transfer ────────────────────────────────────────────────────────────
 
 #[test]
@@ -1419,6 +1673,32 @@ fn ngo_owner_transfer_preserves_verified_flag_on_accept() {
 }
 
 #[test]
+fn ngo_owner_transfer_preserves_verified_flag() {
+    let (env, client, admin) = setup();
+    let old_owner = Address::generate(&env);
+    let new_owner = Address::generate(&env);
+    let name = String::from_str(&env, "Test NGO");
+
+    client.register(&old_owner, &name);
+    client.approve_ngo(&admin, &old_owner);
+    assert!(client.is_verified(&old_owner));
+
+    client.propose_owner_transfer(&old_owner, &new_owner);
+    client.accept_owner_transfer(&old_owner, &new_owner);
+
+    assert!(client.is_verified(&new_owner));
+    assert_eq!(
+        client.verification_status(&new_owner),
+        VerificationStatus::Verified
+    );
+    assert!(!client.is_verified(&old_owner));
+    assert_eq!(
+        client.try_get_ngo(&old_owner),
+        Err(Ok(Error::NotRegistered))
+    );
+}
+
+#[test]
 fn ngo_owner_transfer_cancel_keeps_original_owner_verified() {
     let (env, client, admin) = setup();
     let old_owner = Address::generate(&env);
@@ -1441,6 +1721,30 @@ fn ngo_owner_transfer_cancel_keeps_original_owner_verified() {
     assert_eq!(
         client.try_accept_owner_transfer(&old_owner, &new_owner),
         Err(Ok(Error::NoPendingAdmin))
+    );
+}
+
+#[test]
+fn ngo_owner_transfer_cancel_keeps_original_owner() {
+    let (env, client, admin) = setup();
+    let old_owner = Address::generate(&env);
+    let new_owner = Address::generate(&env);
+    let name = String::from_str(&env, "Test NGO");
+
+    client.register(&old_owner, &name);
+    client.approve_ngo(&admin, &old_owner);
+
+    client.propose_owner_transfer(&old_owner, &new_owner);
+    client.cancel_owner_transfer(&old_owner);
+
+    assert!(client.is_verified(&old_owner));
+    let ngo = client.get_ngo(&old_owner);
+    assert_eq!(ngo.owner, old_owner);
+    assert_eq!(ngo.pending_owner, None);
+    assert!(!client.is_verified(&new_owner));
+    assert_eq!(
+        client.try_get_ngo(&new_owner),
+        Err(Ok(Error::NotRegistered))
     );
 }
 
@@ -1549,6 +1853,34 @@ fn ngo_owner_transfer_moves_the_name_indexes_to_the_new_owner() {
     assert_eq!(client.owner_by_name(&name), None);
     client.register(&other, &name);
     assert_eq!(client.owner_by_name(&name), Some(other));
+}
+
+#[test]
+fn ngo_owner_transfer_does_not_break_existing_streams() {
+    let (env, client, admin) = setup();
+    let old_owner = Address::generate(&env);
+    let new_owner = Address::generate(&env);
+    let name = String::from_str(&env, "Test NGO");
+
+    client.register(&old_owner, &name);
+    client.approve_ngo(&admin, &old_owner);
+
+    client.propose_owner_transfer(&old_owner, &new_owner);
+    client.accept_owner_transfer(&old_owner, &new_owner);
+
+    // The vault resolves stream recipients through `get_ngo`; after a transfer
+    // the complete verified record must live under the new owner while the old
+    // address looks cleanly unregistered rather than partially corrupted.
+    let moved = client.get_ngo(&new_owner);
+    assert_eq!(moved.owner, new_owner);
+    assert_eq!(moved.name, name);
+    assert!(moved.verified);
+    assert_eq!(moved.pending_owner, None);
+    assert_eq!(client.owner_by_name(&name), Some(new_owner));
+    assert_eq!(
+        client.try_get_ngo(&old_owner),
+        Err(Ok(Error::NotRegistered))
+    );
 }
 
 #[test]
