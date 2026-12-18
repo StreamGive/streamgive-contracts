@@ -98,6 +98,21 @@ stellar contract invoke --id "$REGISTRY_ID" --source "$ADMIN" --network "$NETWOR
   -- approve_ngo --approver "$ADMIN_ADDRESS" --ngo_owner "$NGO_ADDRESS"
 ```
 
+## Pause or resume NGO registrations
+
+Only the registry admin signs these calls. Pausing blocks new `register` calls
+while all other registry operations continue to work. Registrations must be
+paused before `resume_registrations` is called; resuming reopens new
+applications.
+
+```sh
+stellar contract invoke --id "$REGISTRY_ID" --source "$ADMIN" --network "$NETWORK" \
+  -- pause_registrations
+
+stellar contract invoke --id "$REGISTRY_ID" --source "$ADMIN" --network "$NETWORK" \
+  -- resume_registrations
+```
+
 ## Set and renew verification expiry
 
 Only the registry admin can set the verification period or renew an entry, so
@@ -205,9 +220,6 @@ stellar contract invoke --id "$VAULT_ID" --source "$ADMIN" --network "$NETWORK" 
 
 stellar contract invoke --id "$VAULT_ID" --source "$ADMIN" --network "$NETWORK" \
   -- set_min_deposit --min_deposit 1000000
-
-stellar contract invoke --id "$VAULT_ID" --source "$ADMIN" --network "$NETWORK" \
-  -- set_registry --registry "$REGISTRY_ID"
 ```
 
 ## Transfer the admin role
@@ -243,6 +255,60 @@ stellar contract invoke --id "$REGISTRY_ID" --source "$ADMIN" --network "$NETWOR
 argument names for your installed CLI version, append `--help` after its name,
 for example `-- set_fee_bps --help`. For simulation without submitting, add
 `--send=no` before `--`.
+
+## Set per-token fees
+
+Only the vault admin signs `set_token_fee_bps` and `clear_token_fee_bps`. The
+override is in basis points, capped at 1,000, and a non-zero value requires a
+configured treasury. Clearing it makes `$TOKEN_ID` fall back to the global
+fee. `token_fee_bps` is a read-only view of the effective fee and requires no
+signature; `--send=no` simulates it without submitting a transaction.
+
+```sh
+stellar contract invoke --id "$VAULT_ID" --source "$ADMIN" --network "$NETWORK" \
+  -- set_token_fee_bps --token "$TOKEN_ID" --fee_bps 100
+
+stellar contract invoke --id "$VAULT_ID" --source "$ADMIN" --network "$NETWORK" \
+  -- clear_token_fee_bps --token "$TOKEN_ID"
+
+stellar contract invoke --id "$VAULT_ID" --source "$DONOR" --network "$NETWORK" --send=no \
+  -- token_fee_bps --token "$TOKEN_ID"
+```
+
+## Set stream limits
+
+Only the vault admin can set these limits. They are off until configured:
+`set_max_rate` caps the per-second rate used by `create_stream` and
+`modify_rate`, `set_min_duration` sets the shortest allowed time to depletion
+in seconds (`0` disables the check), and `set_max_deposit_per_stream` caps a
+stream's initial deposit and post-top-up balance. Rate and deposit caps must be
+positive.
+
+```sh
+stellar contract invoke --id "$VAULT_ID" --source "$ADMIN" --network "$NETWORK" \
+  -- set_max_rate --max_rate 1000
+
+stellar contract invoke --id "$VAULT_ID" --source "$ADMIN" --network "$NETWORK" \
+  -- set_min_duration --min_duration 60
+
+stellar contract invoke --id "$VAULT_ID" --source "$ADMIN" --network "$NETWORK" \
+  -- set_max_deposit_per_stream --max_deposit 100000000
+```
+
+## Link or unlink the NGO registry
+
+Only the vault admin can set or clear the registry. `set_registry` checks that
+the address responds like an `ngo-registry` contract and keeps the previous
+registry if the check fails. Clearing the registry disables NGO verification
+for subsequent streams.
+
+```sh
+stellar contract invoke --id "$VAULT_ID" --source "$ADMIN" --network "$NETWORK" \
+  -- set_registry --registry "$REGISTRY_ID"
+
+stellar contract invoke --id "$VAULT_ID" --source "$ADMIN" --network "$NETWORK" \
+  -- clear_registry
+```
 
 ## Transfer an NGO to a new owner
 
