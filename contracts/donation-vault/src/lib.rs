@@ -8,10 +8,8 @@
 #![no_std]
 #![allow(missing_docs)]
 use soroban_sdk::{
-use soroban_sdk::{
-    contract, contractclient, contracterror, contractevent, contractimpl, contracttype,
-    symbol_short, token, Address, Bytes, BytesN, Env, IntoVal, Map, String, Vec,
-};
+    contract, contractclient, contracterror, contractimpl, contracttype, symbol_short, token,
+    Address, Bytes, BytesN, Env, IntoVal, Map, String, Vec,
 };
 use streamgive_types::Ngo;
 
@@ -20,374 +18,9 @@ use common::{
     PERSISTENT_LIFETIME_THRESHOLD,
 };
 
-/// Event emitted when a new admin is proposed.
-#[contractevent(topics = ["propadmin"], data_format = "single-value")]
-#[allow(missing_docs)]
-pub struct ProposedAdminEvent {
-    pub admin: Address,
-}
+pub mod events;
+pub use events::*;
 
-/// Event emitted when a proposed admin accepts the role.
-#[contractevent(topics = ["acptadmin"], data_format = "single-value")]
-#[allow(missing_docs)]
-pub struct AcceptedAdminEvent {
-    pub admin: Address,
-}
-
-/// Event emitted when a pending admin proposal is cancelled.
-#[contractevent(topics = ["canceladm"], data_format = "single-value")]
-#[allow(missing_docs)]
-pub struct CancelledAdminEvent {
-    pub data: (),
-}
-
-/// Event emitted when the admin permanently renounces control.
-#[contractevent(topics = ["renounce"], data_format = "single-value")]
-#[allow(missing_docs)]
-pub struct RenouncedAdminEvent {
-    pub data: (),
-}
-
-/// Event emitted when the vault is paused.
-#[contractevent(topics = ["pause"], data_format = "single-value")]
-#[allow(missing_docs)]
-pub struct PausedEvent {
-    pub data: (),
-}
-
-/// Event emitted when the vault is unpaused.
-#[contractevent(topics = ["unpause"], data_format = "single-value")]
-#[allow(missing_docs)]
-pub struct UnpausedEvent {
-    pub data: (),
-}
-
-/// Event emitted when a new stream is created.
-#[contractevent(topics = ["created"], data_format = "vec")]
-#[allow(missing_docs)]
-pub struct CreatedEvent {
-    #[topic]
-    pub stream_id: u64,
-    pub donor: Address,
-    pub ngo: Address,
-    pub token: Address,
-    pub deposit: i128,
-    pub rate: i128,
-    /// The donor's optional tag for this stream (issue #341), empty when none
-    /// was supplied.
-    pub memo: Bytes,
-}
-
-/// Event emitted on each withdrawal from a stream.
-#[contractevent(topics = ["withdraw"], data_format = "vec")]
-#[allow(missing_docs)]
-pub struct WithdrawnEvent {
-    #[topic]
-    pub stream_id: u64,
-    pub accrued: i128,
-    pub fee: i128,
-    pub net: i128,
-    /// Where the net payout was actually sent: the NGO's configured payout
-    /// address if one is set, otherwise the NGO owner address itself.
-    pub payout: Address,
-}
-
-/// Emitted once when a stream's balance reaches zero and its status becomes
-/// `Drained` (issue #344). Carries the stream id and the cumulative amount
-/// paid to the NGO over the stream's life, so an indexer can mark the stream
-/// finished without recomputing the transition from `withdraw` events.
-#[contractevent(topics = ["drained"], data_format = "vec")]
-#[allow(missing_docs)]
-pub struct DrainedEvent {
-    #[topic]
-    pub stream_id: u64,
-    /// The stream's `withdrawn` total at the moment it emptied.
-    pub total_paid: i128,
-}
-
-/// Emitted by `set_memo` when a donor replaces a stream's tag (issue #441).
-/// Carries both values so an indexer can update its copy without keeping the
-/// old memo itself.
-#[contractevent(topics = ["memoset"], data_format = "vec")]
-pub struct MemoSetEvent {
-    #[topic]
-    pub stream_id: u64,
-    pub old_memo: Bytes,
-    pub new_memo: Bytes,
-}
-
-/// Event emitted when a stream is cancelled.
-#[contractevent(topics = ["cancel"], data_format = "vec")]
-#[allow(missing_docs)]
-pub struct CancelledStreamEvent {
-    #[topic]
-    pub stream_id: u64,
-    pub accrued: i128,
-    pub refund: i128,
-}
-
-/// Event emitted when a stream is topped up with additional funds.
-#[contractevent(topics = ["topup"], data_format = "vec")]
-#[allow(missing_docs)]
-pub struct ToppedUpEvent {
-    #[topic]
-    pub stream_id: u64,
-    pub amount: i128,
-    pub settled: i128,
-}
-
-/// Emitted when a donor returns unspent balance without closing a stream.
-#[contractevent(topics = ["reduce"], data_format = "vec")]
-#[allow(missing_docs)]
-pub struct BalanceReducedEvent {
-    #[topic]
-    pub stream_id: u64,
-    pub amount: i128,
-    pub remaining_balance: i128,
-}
-
-/// Event emitted when a stream's per-second rate is modified.
-#[contractevent(topics = ["ratemod"], data_format = "vec")]
-#[allow(missing_docs)]
-pub struct RateModifiedEvent {
-    #[topic]
-    pub stream_id: u64,
-    pub old_rate: i128,
-    pub new_rate: i128,
-    pub settled: i128,
-}
-
-/// Event emitted when a stream is transferred to a new NGO.
-#[contractevent(topics = ["transfer"], data_format = "vec")]
-#[allow(missing_docs)]
-pub struct TransferStreamEvent {
-    #[topic]
-    pub stream_id: u64,
-    pub old_ngo: Address,
-    pub new_ngo: Address,
-    pub settled: i128,
-}
-
-/// Event emitted when a stream is paused by the donor.
-#[contractevent(topics = ["strmpause"], data_format = "vec")]
-#[allow(missing_docs)]
-pub struct PausedStreamEvent {
-    #[topic]
-    pub stream_id: u64,
-    pub settled: i128,
-}
-
-/// Event emitted when a paused stream is resumed by the donor.
-#[contractevent(topics = ["strmresume"], data_format = "vec")]
-#[allow(missing_docs)]
-pub struct ResumedStreamEvent {
-    #[topic]
-    pub stream_id: u64,
-}
-
-/// Event emitted when the treasury address is set.
-#[contractevent(topics = ["treasset"], data_format = "single-value")]
-#[allow(missing_docs)]
-pub struct TreasurySetEvent {
-    pub treasury: Address,
-}
-
-/// Event emitted when the global fee basis points are configured.
-#[contractevent(topics = ["feeset"], data_format = "single-value")]
-#[allow(missing_docs)]
-pub struct FeeBpsSetEvent {
-    pub fee_bps: u32,
-}
-
-/// Event emitted when a per-token fee override is set.
-#[contractevent(topics = ["tokfeeset"], data_format = "single-value")]
-#[allow(missing_docs)]
-pub struct TokenFeeBpsSetEvent {
-    #[topic]
-    pub token: Address,
-    pub fee_bps: u32,
-}
-
-/// Event emitted when a per-token fee override is cleared.
-#[contractevent(topics = ["tokfeeclr"], data_format = "single-value")]
-#[allow(missing_docs)]
-pub struct TokenFeeBpsClearedEvent {
-    #[topic]
-    pub token: Address,
-    pub data: (),
-}
-
-/// Event emitted when the per-donor stream cap is configured.
-#[contractevent(topics = ["maxstrm"], data_format = "single-value")]
-#[allow(missing_docs)]
-pub struct MaxStreamsPerDonorSetEvent {
-    pub limit: u64,
-}
-
-/// Event emitted when the maximum per-second rate is set.
-#[contractevent(topics = ["maxrate"], data_format = "single-value")]
-#[allow(missing_docs)]
-pub struct MaxRateSetEvent {
-    pub max_rate: i128,
-}
-
-/// Event emitted when the maximum per-second rate ceiling is cleared.
-#[contractevent(topics = ["maxrtclr"], data_format = "single-value")]
-#[allow(missing_docs)]
-pub struct MaxRateClearedEvent {
-    pub data: (),
-}
-
-/// Event emitted when the maximum deposit per stream is configured.
-#[contractevent(topics = ["maxdep"], data_format = "single-value")]
-#[allow(missing_docs)]
-pub struct MaxDepositPerStreamSetEvent {
-    pub max_deposit: i128,
-}
-
-/// Event emitted when the maximum deposit per stream is cleared.
-#[contractevent(topics = ["maxdepclr"], data_format = "single-value")]
-#[allow(missing_docs)]
-pub struct MaxDepositPerStreamClearedEvent {
-    pub data: (),
-}
-
-/// Event emitted when a per-token total deposit cap is configured.
-#[contractevent(topics = ["tokcapset"], data_format = "single-value")]
-#[allow(missing_docs)]
-pub struct TokenCapSetEvent {
-    #[topic]
-    pub token: Address,
-    pub cap: i128,
-}
-
-/// Event emitted when a per-token total deposit cap is cleared.
-#[contractevent(topics = ["tokcapclr"], data_format = "single-value")]
-#[allow(missing_docs)]
-pub struct TokenCapClearedEvent {
-    #[topic]
-    pub token: Address,
-    pub data: (),
-}
-
-/// Event emitted when the minimum stream duration is configured.
-#[contractevent(topics = ["mindur"], data_format = "single-value")]
-#[allow(missing_docs)]
-pub struct MinDurationSetEvent {
-    pub min_duration: u64,
-}
-
-/// Event emitted when a stream is rescued by the admin during a pause.
-#[contractevent(topics = ["rescue"], data_format = "single-value")]
-#[allow(missing_docs)]
-pub struct RescuedStreamEvent {
-    #[topic]
-    pub stream_id: u64,
-    pub refund: i128,
-}
-
-/// Event emitted when the treasury address is cleared.
-#[contractevent(topics = ["treclr"], data_format = "single-value")]
-#[allow(missing_docs)]
-pub struct TreasuryClearedEvent {
-    pub data: (),
-}
-
-/// Event emitted when the minimum deposit is configured.
-#[contractevent(topics = ["mindep"], data_format = "single-value")]
-#[allow(missing_docs)]
-pub struct MinDepositSetEvent {
-    pub min_deposit: i128,
-}
-
-/// Event emitted when the cancelled-stream retention window is configured.
-#[contractevent(topics = ["grceset"], data_format = "single-value")]
-#[allow(missing_docs)]
-pub struct CancelGraceLedgersSetEvent {
-    pub grace_ledgers: u32,
-}
-
-/// Event emitted when the NGO registry address is set.
-#[contractevent(topics = ["regset"], data_format = "vec")]
-#[allow(missing_docs)]
-pub struct RegistrySetEvent {
-    pub registry: Address,
-    pub previous_registry: Option<Address>,
-}
-
-/// Event emitted when the NGO registry address is cleared.
-#[contractevent(topics = ["regclr"], data_format = "single-value")]
-#[allow(missing_docs)]
-pub struct RegistryClearedEvent {
-    pub data: (),
-}
-
-/// Event emitted when an NGO configures a payout address.
-#[contractevent(topics = ["payoutset"], data_format = "single-value")]
-#[allow(missing_docs)]
-pub struct PayoutAddressSetEvent {
-    #[topic]
-    pub ngo: Address,
-    pub payout: Address,
-}
-
-/// Event emitted when the contract is initialized.
-#[contractevent(topics = ["init"], data_format = "single-value")]
-#[allow(missing_docs)]
-pub struct InitializedEvent {
-    pub admin: Address,
-}
-
-/// Event emitted when the contract is upgraded.
-#[contractevent(topics = ["upgrade"], data_format = "single-value")]
-#[allow(missing_docs)]
-pub struct UpgradedEvent {
-    pub new_wasm_hash: BytesN<32>,
-}
-
-/// Emitted by `execute_upgrade` with the full configuration in force as the
-/// upgraded code takes over (issue #443). New code may introduce settings that
-/// take their defaults silently; this gives indexers an explicit baseline
-/// for the new contract version instead of leaving them to infer it.
-#[contractevent(topics = ["config_snapshot"], data_format = "single-value")]
-pub struct ConfigSnapshotEvent {
-    pub config: Config,
-}
-
-/// Event emitted when a timelocked upgrade is proposed.
-#[contractevent(topics = ["uppropose"], data_format = "single-value")]
-#[allow(missing_docs)]
-pub struct UpgradeProposedEvent {
-    #[topic]
-    pub new_wasm_hash: BytesN<32>,
-    pub executable_at: u64,
-}
-
-/// Event emitted when a pending upgrade is cancelled.
-#[contractevent(topics = ["upcancel"], data_format = "single-value")]
-#[allow(missing_docs)]
-pub struct UpgradeCancelledEvent {
-    pub new_wasm_hash: BytesN<32>,
-}
-
-/// Event emitted when the upgrade timelock delay is configured.
-#[contractevent(topics = ["updelay"], data_format = "single-value")]
-#[allow(missing_docs)]
-pub struct UpgradeDelaySetEvent {
-    pub delay: u64,
-}
-
-/// Emitted by `sweep_surplus` / `sweep_surplus_to` when the admin moves
-/// tokens that were sent to the vault by mistake (above the committed balance
-/// for that token) to an explicit destination. See issues #346 and #439.
-#[contractevent(topics = ["sweep"], data_format = "vec")]
-#[allow(missing_docs)]
-pub struct SurplusSweptEvent {
-    #[topic]
-    pub token: Address,
-    pub amount: i128,
-    pub destination: Address,
-}
 
 /// A contract upgrade recorded by `propose_upgrade`, awaiting the timelock
 /// before `execute_upgrade` may carry it out. See issue #343.
@@ -401,15 +34,6 @@ pub struct PendingUpgrade {
 }
 
 mod math;
-
-/// Thin cross-contract interface onto the configured ngo-registry contract.
-/// Uses the locally defined NgoRecord to avoid importing ngo-registry's
-/// contract implementation and causing Wasm entry-point collisions.
-#[contractclient(name = "NgoRegistryClient")]
-#[allow(dead_code)]
-trait NgoRegistryInterface {
-    fn get_ngo(env: Env, owner: Address) -> NgoRecord;
-}
 
 /// Mirrors ngo-registry's `Ngo` record for cross-contract calls.
 /// Declared locally to avoid pulling the registry's contract exports
@@ -434,8 +58,9 @@ pub struct NgoRecord {
 }
 
 /// Thin cross-contract interface onto the configured ngo-registry contract.
-/// Only the one method `create_stream` needs. See `NgoRecord` for why this
-/// isn't just imported from the `ngo-registry` crate.
+/// `set_registry` probes `ngo_count` through the generated client, while
+/// `get_ngo` is invoked manually by `require_verified_ngo` to keep the vault
+/// Wasm small. See `NgoRecord` for why the registry crate is not imported.
 #[contractclient(name = "NgoRegistryClient")]
 #[allow(dead_code)]
 trait NgoRegistryInterface {
@@ -745,11 +370,11 @@ pub enum Error {
     AlreadyUnpaused = 13,
     /// `deposit` was below the configured `min_deposit`.
     DepositTooLow = 14,
-    /// `top_up` or `modify_rate` was called on a stream that `cancel_stream`
-    /// has already closed out. A cancelled stream's rate and balance are
-    /// zeroed for good; topping it up would just sit inert, and changing
-    /// its rate would quietly revive a stream the backend already treats
-    /// as terminal.
+    /// An operation that changes a stream was called after `cancel_stream` or
+    /// `rescue_stream` closed it out. A cancelled stream's rate and balance are
+    /// zeroed for good; topping it up would just sit inert, and changing its
+    /// rate would quietly revive a stream the backend already treats as
+    /// terminal.
     StreamCancelled = 15,
     /// The proposed administrator is not a valid replacement.
     InvalidAdmin = 16,
@@ -855,6 +480,11 @@ pub enum Error {
     /// above the admin-configured per-token cap. See `set_token_cap` and
     /// issue #437.
     TokenCapExceeded = 46,
+    /// `cancel_stream`, `cancel_streams`, or `rescue_stream` was called on a
+    /// stream that had already been closed out. Distinct from `StreamCancelled`
+    /// so a client can tell a repeated closeout from a mutation blocked by an
+    /// already-cancelled stream.
+    StreamAlreadyCancelled = 47,
     // Error numbers are append-only: never renumber, reuse, or remove a
     // variant. New errors take the next unused number. See
     // docs/UPGRADE_POLICY.md.
@@ -4312,7 +3942,7 @@ create_stream_inner(
 
         // Return early if the stream is already cancelled to avoid rewriting storage
         if stream.cancelled {
-            return Err(Error::StreamCancelled);
+            return Err(Error::StreamAlreadyCancelled);
         }
 
         let now = env.ledger().timestamp();
@@ -4339,7 +3969,7 @@ create_stream_inner(
     /// Returns `Error::BatchLimitExceeded` if more than
     /// `MAX_BATCH_CANCEL_STREAMS` ids are provided, `Error::DuplicateStreamId`
     /// if the same id appears twice, `Error::StreamNotFound` for an unknown id,
-    /// `Error::StreamCancelled` for a stream already closed out, and
+    /// `Error::StreamAlreadyCancelled` for a stream already closed out, and
     /// `Error::NotStreamOwner` if any stream belongs to a different donor.
     ///
     /// Returns the refund for each input stream, in the same order as
@@ -4411,7 +4041,7 @@ create_stream_inner(
             }
 
             if stream.cancelled {
-                return Err(Error::StreamCancelled);
+                return Err(Error::StreamAlreadyCancelled);
             }
 
             streams.push_back(stream);
@@ -4507,7 +4137,7 @@ create_stream_inner(
         let mut stream = load_stream(&env, stream_id)?;
 
         if stream.cancelled {
-            return Err(Error::StreamCancelled);
+            return Err(Error::StreamAlreadyCancelled);
         }
 
         let refund = stream.balance;

@@ -139,8 +139,10 @@ listed with where it is enforced.
    `ArithmeticOverflow` instead of wrapping.
 4. **A cancelled or rescued stream can never be revived.** `cancel_stream` and
    `rescue_stream` set `cancelled` permanently; `top_up`, `modify_rate`,
-   `transfer_stream`, `cancel_stream`, and `rescue_stream` reject with
-   `StreamCancelled`.
+   `transfer_stream`, `pause_stream`, `resume_stream`, `reduce_balance`, and
+   `set_memo` reject with `StreamCancelled`, while repeated closeout calls to
+   `cancel_stream`, `cancel_streams`, or `rescue_stream` reject with
+   `StreamAlreadyCancelled`.
 5. **The protocol fee can never exceed 10%.** Both `set_fee_bps` and
    `set_token_fee_bps` enforce `MAX_FEE_BPS = 1_000` and reject non-zero fees
    when no treasury is configured (`FeeRequiresTreasury`); `clear_token_fee_bps`
@@ -174,7 +176,7 @@ listed with where it is enforced.
 | T-2 | A third party cancels, tops up, re-rates, or transfers another donor's stream. | `cancel_stream`, `top_up`, `modify_rate`, `transfer_stream` → `stream.donor.require_auth()`, again against the stored donor. | None known. |
 | T-3 | Double payout: two `withdraw`/`withdraw_batch` calls in one ledger, or `top_up`/`modify_rate`/`transfer_stream`/`cancel_stream` racing a `withdraw`, paying the same accrual twice. | `cancel_stream`, `top_up`, `modify_rate`, and `transfer_stream` share `settle`, while `withdraw` and `withdraw_batch` run their own payout loops using the same `math::accrued` + `record_payout` accounting and advancing `last_update` (and persisting before transferring); a second `withdraw`/`withdraw_batch` in the same ledger accrues 0 and returns `NothingToWithdraw`. | **Low / accepted:** accrual is per-second and truncated toward zero, so a sub-1-per-second stream under-pays by dust rather than over-paying. |
 | T-4 | Integer overflow or wrap on stream balances, `withdrawn`, or the stream-id counter. | `record_payout`/`create_stream`/`withdraw_batch` use `checked_add`/`checked_sub` → `ArithmeticOverflow`; the release profile keeps `overflow-checks = true` (see README: Release profile) so a missed checked op aborts instead of wrapping. | Low: `math::accrued` deliberately *saturates* on `rate × elapsed` rather than erroring, and the result is then capped by `balance`. |
-| T-5 | A cancelled or rescued stream is revived, or a `cancel` is replayed to inflate indexes. | `cancel_stream` and `rescue_stream` set `cancelled` permanently; `top_up`/`modify_rate`/`transfer_stream`/`cancel_stream`/`rescue_stream` reject it with `StreamCancelled`; the `cancel` event is only published when something actually moved. | None known. |
+| T-5 | A cancelled or rescued stream is revived, or a `cancel` is replayed to inflate indexes. | `cancel_stream` and `rescue_stream` set `cancelled` permanently; mutations reject it with `StreamCancelled`, repeated closeouts reject it with `StreamAlreadyCancelled`, and the `cancel` event is only published when something actually moved. | None known. |
 | T-6 | Donation-metric inflation through a stream that pays the donor back. | `create_stream` and `transfer_stream` reject `donor == ngo` (`SelfStream`) before any transfer. | Low: a donor can still stream to a second address they control (wash donation). No on-chain defense exists; this is an off-chain reporting concern. |
 | T-7 | The fee silently takes up to 10% of a payout the NGO believed was gross. | `set_fee_bps` and `set_token_fee_bps` cap at `MAX_FEE_BPS` and require a treasury when non-zero; `withdraw` returns the net and emits `(accrued, fee, net)` so the exact split is visible on-chain; `pending_payout` previews `(net, fee)`. | **Medium / accepted:** the admin can raise the global or per-token fee at any time with no delay; implicit settlements in `topup`/`ratemod`/`transfer` report gross `settled` rather than `(accrued, fee, net)` (see C-7). |
 | T-8 | The fee slice is redirected to an attacker-controlled treasury right before a large withdrawal. | `set_treasury` is admin-only and emits `treasset`; `clear_treasury` (emits `treclr`) reverts to paying the NGO in full once the global fee is 0. | Medium / accepted: exposure is bounded to the ≤ 10% fee; principal and stream balances cannot be redirected. |

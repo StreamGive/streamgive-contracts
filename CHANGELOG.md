@@ -12,6 +12,11 @@ This project does not yet follow a formal versioning scheme — each contract's
 
 ### Fixed
 
+- `donation-vault`: repeated closeout calls to `cancel_stream`,
+  `cancel_streams`, and `rescue_stream` now return `StreamAlreadyCancelled`
+  (code 47), while operations blocked by a cancelled stream continue to return
+  `StreamCancelled` (code 15). Repairs the duplicate import and registry
+  interface fragments left by merges. See issues #467 and #468.
 - `ngo-registry`: restore the build. Merges had dropped the definitions behind the
   timelocked upgrade, owner transfer, category tags and unique names; they are back,
   with the error codes that collided on 16 renumbered after `RegistrationsPaused`:
@@ -37,6 +42,10 @@ This project does not yet follow a formal versioning scheme — each contract's
 
 ### Changed
 
+- `donation-vault`: event types now live in `src/events.rs` and are re-exported
+  from the crate root with unchanged topics, fields, and ordering. See issue #468.
+- Documentation: add a `Limitations and non-goals` section to `README.md` and an
+  integrator FAQ at `docs/FAQ.md`. See issues #464 and #465.
 - `ngo-registry`: split the 4,500-line `src/test.rs` into `src/tests/` modules for
   registration, verification, admin and paging, with shared fixtures in
   `tests/helpers.rs`. Same 244 tests; no behaviour change. See issue #395.

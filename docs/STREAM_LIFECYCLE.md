@@ -237,7 +237,7 @@ Notes:
 - The stream record is kept (not deleted) after `cancel_stream` and
   `rescue_stream`, with `balance = 0`, `rate = 0`, `cancelled = true`, and
   `status = Cancelled`. Calling `cancel_stream` or `rescue_stream` again
-  returns `Error::StreamCancelled`.
+  returns `Error::StreamAlreadyCancelled`.
 
 ## Fork: batch withdrawal (`withdraw_batch`)
 

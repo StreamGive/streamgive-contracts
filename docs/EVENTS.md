@@ -20,15 +20,17 @@ layout stable. Event type names include `RegisterEvent`, `RenamedEvent`,
 `PausedEvent`, `UnpausedEvent`, `RenouncedAdminEvent`, `TreasurySetEvent`, `TreasuryClearedEvent`,
 `FeeBpsSetEvent`, `TokenFeeBpsSetEvent`, `TokenFeeBpsClearedEvent`,
 `MinDepositSetEvent`, `CancelGraceLedgersSetEvent`, `RegistrySetEvent`,
-`PayoutAddressSetEvent`, `MaxStreamsPerDonorSetEvent`, `MaxRateSetEvent`,
-`MaxRateClearedEvent`, `InitializedEvent`,
+`RegistryClearedEvent`, `PayoutAddressSetEvent`, `MaxStreamsPerDonorSetEvent`,
+`MaxRateSetEvent`, `MaxRateClearedEvent`, `MaxDepositPerStreamSetEvent`,
+`MaxDepositPerStreamClearedEvent`, `InitializedEvent`,
 `UpgradedEvent`, `ConfigSnapshotEvent`, `UpgradeProposedEvent`,
 `UpgradeCancelledEvent`, `UpgradeDelaySetEvent`, `ApproverAddedEvent`,
 `ApproverRemovedEvent`,
 `MetadataUriSetEvent`, `RenewedEvent`, `VerifyPeriodSetEvent`, `RegistrationsPausedEvent`,
 `RegistrationsResumedEvent`, `CreatedEvent`,
-`WithdrawnEvent`, `DrainedEvent`, `CancelledStreamEvent`, `RescuedStreamEvent`,
-`ToppedUpEvent`, `RateModifiedEvent`, `TransferStreamEvent`,
+`WithdrawnEvent`, `DrainedEvent`, `MemoSetEvent`, `CancelledStreamEvent`,
+`RescuedStreamEvent`, `ToppedUpEvent`, `BalanceReducedEvent`,
+`RateModifiedEvent`, `TransferStreamEvent`,
 `PausedStreamEvent`, `ResumedStreamEvent`, and `SurplusSweptEvent`.
 
 `Address`, `i128`, `u64`, `u32`, `bool`, and `String` are the standard
@@ -506,6 +508,32 @@ Emitted by `clear_max_rate` when an admin removes the per-second rate ceiling.
 After this event, `create_stream` and `modify_rate` accept any positive rate
 again, the same as if `set_max_rate` had never been called.
 
+### `maxdep`
+
+Emitted by `set_max_deposit_per_stream` when an admin sets the largest balance
+one stream may hold after a deposit or top-up.
+
+| | |
+|---|---|
+| Topics | `("maxdep",)` |
+| Data | `max_deposit: i128` |
+
+A deposit or top-up that would push a stream's balance above this value fails
+with `DepositTooHigh`; the cap is absent until the admin sets one.
+
+### `maxdepclr`
+
+Emitted by `clear_max_deposit_per_stream` when an admin removes the per-stream
+deposit ceiling.
+
+| | |
+|---|---|
+| Topics | `("maxdepclr",)` |
+| Data | `()` (no payload) |
+
+After this event, deposits and top-ups are only bounded by the other configured
+limits and the token balance.
+
 ### `mindur`
 
 Emitted by `set_min_duration` when an admin changes the shortest stream
@@ -600,8 +628,9 @@ leaving it to infer when a value changed (#443).
 The payload includes `paused`, `treasury`, `fee_bps`, `min_deposit`,
 `max_streams_per_donor`, `max_rate`, `min_duration`, `registry`,
 `cancel_grace_ledgers`, `total_donated`, `total_withdrawn`,
-`total_fees_collected`, `pending_admin`, and `renounced`. It is published only
-by `execute_upgrade`; the immediate `upgrade` entry point does not emit one.
+`total_fees_collected`, `pending_admin`, `renounced`, and
+`max_deposit_per_stream`. It is published only by `execute_upgrade`; the
+immediate `upgrade` entry point does not emit one.
 
 ### `uppropose`
 
@@ -773,6 +802,20 @@ Emitted by `top_up` when a donor adds more funds to an existing stream.
 top-up is settled to the NGO first (as its own implicit payout, without emitting a
 separate `withdraw` event) before the deposit is added; `settled` reports that gross
 settled amount.
+
+### `reduce`
+
+Emitted by `reduce_balance` when a donor returns unspent balance without
+cancelling the stream.
+
+| | |
+|---|---|
+| Topics | `("reduce", stream_id: u64)` |
+| Data | `(amount: i128, remaining_balance: i128)` |
+
+Accrual is settled to the NGO before the reduction is applied. `amount` is the
+balance returned to the donor, and `remaining_balance` is what stays in the
+stream afterward.
 
 ### `ratemod`
 

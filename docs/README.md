@@ -8,6 +8,7 @@ testing, deployment, pausing, and error codes, see the
 | --- | --- |
 | [DONORS.md](./DONORS.md) | A plain-language guide for donors: creating, topping up, pausing, and cancelling a stream, the fees involved, and what can go wrong. |
 | [NGOS.md](./NGOS.md) | A plain-language guide for NGOs: registering, getting and keeping verified, receiving and withdrawing funds, setting a payout address, and what changes if verification is revoked. |
+| [FAQ.md](./FAQ.md) | Short answers to recurring integrator questions about rates, fees, withdrawals, cancellation, token support, and errors. |
 | [ARCHITECTURE.md](./ARCHITECTURE.md) | How the contracts, backend, and frontend fit together, how a donation flows end to end, and which tokens the vault supports. |
 | [STREAM_LIFECYCLE.md](./STREAM_LIFECYCLE.md) | The life of a stream from creation to cancellation, with sequence diagrams for each fork and how to convert a monthly amount into a per-second rate. |
 | [ROLES.md](./ROLES.md) | Every public entry point of both contracts and the role (admin, approver, donor, NGO, anyone) it requires. |

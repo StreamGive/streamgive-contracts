@@ -1901,13 +1901,13 @@ fn cancel_stream_twice_is_harmless() {
     assert_eq!(stream.withdrawn, 500);
     assert!(stream.cancelled);
 
-    // Cancelling again returns StreamCancelled error without rewriting storage
+    // Cancelling again returns StreamAlreadyCancelled without rewriting storage
     // or resetting last_update, maintaining consistency with top_up and modify_rate.
     s.env.ledger().with_mut(|l| l.timestamp += 50);
     let last_update_before_second_cancel = stream.last_update;
 
     let result = s.client.try_cancel_stream(&stream_id);
-    assert_eq!(result, Err(Ok(Error::StreamCancelled)));
+    assert_eq!(result, Err(Ok(Error::StreamAlreadyCancelled)));
 
     // Balances remain unchanged
     assert_eq!(s.token.balance(&s.ngo), 500);
@@ -2098,6 +2098,7 @@ fn pause_stream_error_codes_are_distinct_and_append_only() {
     assert_eq!(Error::StreamAlreadyPaused as u32, 32);
     assert_eq!(Error::StreamDrained as u32, 43);
     assert_eq!(Error::StreamEmpty as u32, 44);
+    assert_eq!(Error::StreamAlreadyCancelled as u32, 47);
 }
 
 #[test]
@@ -6348,7 +6349,7 @@ fn rescue_stream_when_not_paused_returns_not_paused() {
 }
 
 #[test]
-fn rescue_stream_already_cancelled_returns_stream_cancelled() {
+fn rescue_stream_already_cancelled_returns_stream_already_cancelled() {
     let s = setup();
     s.token_admin.mint(&s.donor, &1_000);
 
@@ -6362,11 +6363,11 @@ fn rescue_stream_already_cancelled_returns_stream_cancelled() {
     // Pause vault and try to rescue the cancelled stream.
     s.client.pause();
     let result = s.client.try_rescue_stream(&stream_id);
-    assert_eq!(result, Err(Ok(Error::StreamCancelled)));
+    assert_eq!(result, Err(Ok(Error::StreamAlreadyCancelled)));
 }
 
 #[test]
-fn rescue_stream_twice_returns_stream_cancelled() {
+fn rescue_stream_twice_returns_stream_already_cancelled() {
     let s = setup();
     s.token_admin.mint(&s.donor, &1_000);
 
@@ -6378,9 +6379,9 @@ fn rescue_stream_twice_returns_stream_cancelled() {
     let refund = s.client.rescue_stream(&stream_id);
     assert_eq!(refund, 1_000);
 
-    // Second rescue attempt on the already rescued stream fails with StreamCancelled.
+    // Second rescue attempt on the already rescued stream fails as a repeat closeout.
     let result = s.client.try_rescue_stream(&stream_id);
-    assert_eq!(result, Err(Ok(Error::StreamCancelled)));
+    assert_eq!(result, Err(Ok(Error::StreamAlreadyCancelled)));
 }
 
 #[test]

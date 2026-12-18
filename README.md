@@ -17,7 +17,9 @@ rounding examples are in [docs/FEES.md](docs/FEES.md).
 
 All of the guides in `docs/`, each with a one-line summary, are listed in
 [docs/README.md](docs/README.md). If you are here to give rather than to build,
-start with the plain-language [donor's guide](docs/DONORS.md).
+start with the plain-language [donor's guide](docs/DONORS.md). For recurring
+integration questions, see the [integrator FAQ](docs/FAQ.md); deliberate
+non-goals are in [Limitations and non-goals](#limitations-and-non-goals).
 
 ## Contracts
 
@@ -304,6 +306,55 @@ time to observe and process a cancellation. Cancelling a stream retains its
 record for the normal stream TTL plus that configured grace period; a value of
 zero keeps the default retention period.
 
+For integration-specific questions, see [docs/FAQ.md](docs/FAQ.md).
+
+## Limitations and non-goals
+
+These are deliberate boundaries of the contracts, not missing feature flags.
+Integrators should account for them before launch:
+
+- **Rebasing, yield-bearing, fee-on-transfer, and clawback tokens are out of
+  scope.** The vault records balances and transfers exact nominal amounts, so
+  a token whose balance changes independently, deducts a transfer fee, or can
+  be clawed back breaks that 1:1 accounting and can leave a stream underfunded
+  or overfunded. Use a standard fixed-balance Stellar asset such as a SAC, or
+  wrap the asset before streaming; see [Supported tokens](docs/ARCHITECTURE.md#supported-tokens).
+- **Private amounts and confidential transfers are out of scope.** Stream
+  records, rates, balances, memos, and emitted events are public on Stellar.
+  Do not put secrets in a memo. If confidentiality is required, use an
+  off-chain layer or a separate confidential asset and pass only the settled
+  public amount to the vault; see [THREAT_MODEL.md](docs/THREAT_MODEL.md).
+- **Account recovery and custodial key management are out of scope.** Actions
+  are authorized by the relevant Stellar address or its configured payout
+  address; the contract cannot recover a lost key or act for a donor or NGO.
+  Use multisig or wallet recovery for production keys; see
+  [ROLES.md](docs/ROLES.md).
+- **Fiat rails, card processing, bridges, and currency conversion are out of
+  scope.** A stream is denominated in one Stellar token at a fixed per-second
+  rate. Handle onboarding, swaps, and exchange rates outside the vault and
+  pass the resulting token amount in; see
+  [ARCHITECTURE.md](docs/ARCHITECTURE.md#system-overview).
+- **Calendar schedules, lump sums, and automatic rate changes are out of
+  scope.** Accrual is linear per second from `start` until the balance is
+  exhausted or the stream is cancelled. Convert a monthly budget to a rate as
+  shown in [Choosing a rate](docs/STREAM_LIFECYCLE.md#choosing-a-rate), or
+  create separate streams for distinct cliffs and amounts; see
+  [STREAM_LIFECYCLE.md](docs/STREAM_LIFECYCLE.md).
+- **On-chain due diligence and legal enforcement are out of scope.** When a
+  registry is configured, the vault checks only the registry's `verified`
+  flag. Perform identity, sanctions, and legal checks off-chain and keep the
+  registry current; see [NGOS.md](docs/NGOS.md) and
+  [THREAT_MODEL.md](docs/THREAT_MODEL.md#scope).
+- **Direct token transfers are not credited to a stream.** Only
+  `create_stream` and `top_up` increase a stream's balance. Tokens sent
+  directly to the vault sit above committed balances and can only be moved by
+  the admin through `sweep_surplus` or `sweep_surplus_to`; always use the
+  entry points. See [STORAGE.md](docs/STORAGE.md) and [API.md](docs/API.md).
+- **Indefinite on-chain retention is not guaranteed.** Persistent stream and
+  registry entries expire after inactivity unless refreshed. Integrators
+  should call `extend_stream` or `touch_ngo`, or keep streams active; see
+  [TTL expiry and keep-alive entry points](docs/STORAGE.md#ttl-expiry-and-keep-alive-entry-points).
+
 ## Error codes
 
 Each contract exposes its failures as a `#[contracterror] enum Error`,
@@ -313,7 +364,7 @@ the numeric code below (e.g. a failed `try_withdraw` surfacing `Error(5)`).
 ### `donation-vault`
 
 Codes are append-only and never renumbered; the `donation-vault` enum is
-currently allocated up to code 41. See [docs/UPGRADE_POLICY.md](docs/UPGRADE_POLICY.md). "Admin-gated" entry points first call
+currently allocated up to code 47. See [docs/UPGRADE_POLICY.md](docs/UPGRADE_POLICY.md). "Admin-gated" entry points first call
 `require_admin`, so they can also return `NotInitialized` (no admin) or
 `AdminRenounced`.
 
@@ -333,7 +384,7 @@ currently allocated up to code 41. See [docs/UPGRADE_POLICY.md](docs/UPGRADE_POL
 | 12 | `AlreadyPaused` | `pause` called while already paused. | `pause` |
 | 13 | `AlreadyUnpaused` | `unpause` called while already active. | `unpause` |
 | 14 | `DepositTooLow` | Deposit is below the configured `min_deposit`. | `create_stream`, `create_stream_with_start`, `create_stream_with_memo` |
-| 15 | `StreamCancelled` | The stream was already closed out by `cancel_stream`/`rescue_stream`. | `pause_stream`, `resume_stream`, `top_up`, `modify_rate`, `transfer_stream`, `rescue_stream` |
+| 15 | `StreamCancelled` | A stream-mutating operation was called after `cancel_stream` or `rescue_stream` closed the stream out. | `pause_stream`, `set_memo`, `resume_stream`, `top_up`, `reduce_balance`, `modify_rate`, `transfer_stream` |
 | 16 | `InvalidAdmin` | The proposed admin equals the current admin. | `propose_admin` |
 | 17 | `StreamLimitExceeded` | Donor reached `max_streams_per_donor`. | `create_stream`, `create_stream_with_start`, `create_stream_with_memo` |
 | 18 | `NgoNotVerified` | A configured registry has no verified entry for the NGO. | `create_stream`, `create_stream_with_start`, `create_stream_with_memo`, `top_up`, `transfer_stream`, `modify_rate` (rate increases only) |
@@ -358,9 +409,13 @@ currently allocated up to code 41. See [docs/UPGRADE_POLICY.md](docs/UPGRADE_POL
 | 37 | `NoTreasury` | `sweep_surplus` was called before a treasury was configured, so the surplus has nowhere to go. | `sweep_surplus` |
 | 38 | `SweepExceedsSurplus` | `sweep_surplus` or `sweep_surplus_to` was asked to move more than the surplus above the token's committed balance, which would dip into stream funds. | `sweep_surplus`, `sweep_surplus_to` |
 | 39 | `StreamTooShort` | A stream's deposit would deplete in fewer seconds than the admin-configured `min_duration`. Distinct from `InvalidAmount`, which only covers zero or negative amounts. | `create_stream`, `create_stream_with_start`, `create_stream_with_memo`, `modify_rate` |
+| 40 | `NotStreamOwner` | `cancel_streams` included a stream belonging to a different donor. | `cancel_streams` |
+| 41 | `DepositTooHigh` | A deposit or top-up would push the stream balance above `max_deposit_per_stream`. | `create_stream`, `create_stream_with_start`, `create_stream_with_memo`, `top_up` |
+| 42 | `InvalidSweepDestination` | `sweep_surplus` or `sweep_surplus_to` named the vault itself as the destination. | `sweep_surplus`, `sweep_surplus_to` |
 | 43 | `StreamDrained` | `pause_stream` called on a stream that already paid out in full (status `Drained`). It was not cancelled. | `pause_stream` |
 | 44 | `StreamEmpty` | `pause_stream` called on a stream whose balance is zero but that is neither cancelled, drained nor paused. | `pause_stream` |
 | 45 | `InvalidRegistry` | `set_registry` was given an address that does not answer the registry's `ngo_count` probe: a plain account, the vault itself, or an unrelated contract. | `set_registry` |
+| 47 | `StreamAlreadyCancelled` | `cancel_stream`, `cancel_streams`, or `rescue_stream` was called on a stream already closed out. Distinct from `StreamCancelled`, which reports a blocked mutation on a cancelled stream. | `cancel_stream`, `cancel_streams`, `rescue_stream` |
 
 ### `ngo-registry`
 
