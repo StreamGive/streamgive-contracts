@@ -923,6 +923,17 @@ fn load_stream(env: &Env, stream_id: u64) -> Result<Stream, Error> {
     Ok(stream)
 }
 
+/// Loads a stream for a single-stream donor entry point, requires the donor's
+/// authorization, and rejects a stream that has already been cancelled.
+fn require_stream_donor(env: &Env, stream_id: u64) -> Result<Stream, Error> {
+    let stream = load_stream(env, stream_id)?;
+    stream.donor.require_auth();
+    if stream.cancelled {
+        return Err(Error::StreamCancelled);
+    }
+    Ok(stream)
+}
+
 /// Like [`load_stream`] for read paths where a missing id is a normal result
 /// (batch lookups and index scans): returns `None` but still bumps the TTL of
 /// every entry that exists.
@@ -3600,12 +3611,7 @@ create_stream_inner(
     /// and `StreamEmpty` for one with a zero balance that is none of those.
     pub fn pause_stream(env: Env, stream_id: u64) -> Result<i128, Error> {
         require_not_paused(&env)?;
-        let mut stream = load_stream(&env, stream_id)?;
-
-        stream.donor.require_auth();
-        if stream.cancelled {
-            return Err(Error::StreamCancelled);
-        }
+        let mut stream = require_stream_donor(&env, stream_id)?;
         if stream.status == StreamStatus::Paused {
             return Err(Error::StreamAlreadyPaused);
         }
@@ -3662,13 +3668,7 @@ create_stream_inner(
     /// assert_eq!(client.get_stream(&stream_id).memo, renamed);
     /// ```
     pub fn set_memo(env: Env, stream_id: u64, memo: Bytes) -> Result<(), Error> {
-        let mut stream = load_stream(&env, stream_id)?;
-
-        stream.donor.require_auth();
-
-        if stream.cancelled {
-            return Err(Error::StreamCancelled);
-        }
+        let mut stream = require_stream_donor(&env, stream_id)?;
 
         // Same cap as the create entry points (issue #341): reject a memo
         // past `MAX_MEMO_BYTES` rather than store only part of it.
@@ -3694,12 +3694,7 @@ create_stream_inner(
     /// Resumes a paused stream. No time elapsed while paused is added to accrual.
     pub fn resume_stream(env: Env, stream_id: u64) -> Result<(), Error> {
         require_not_paused(&env)?;
-        let mut stream = load_stream(&env, stream_id)?;
-
-        stream.donor.require_auth();
-        if stream.cancelled {
-            return Err(Error::StreamCancelled);
-        }
+        let mut stream = require_stream_donor(&env, stream_id)?;
         if stream.status != StreamStatus::Paused {
             return Err(Error::StreamNotPaused);
         }
@@ -4191,14 +4186,7 @@ create_stream_inner(
     /// assert!(client.get_stream(&stream_id).cancelled);
     /// ```
     pub fn cancel_stream(env: Env, stream_id: u64) -> Result<i128, Error> {
-        let stream = load_stream(&env, stream_id)?;
-
-        stream.donor.require_auth();
-
-        // Return early if the stream is already cancelled to avoid rewriting storage
-        if stream.cancelled {
-            return Err(Error::StreamCancelled);
-        }
+        let stream = require_stream_donor(&env, stream_id)?;
 
         let now = env.ledger().timestamp();
         let grace_ledgers = env
@@ -4473,13 +4461,7 @@ create_stream_inner(
             return Err(Error::DepositTooLow);
         }
 
-        let mut stream = load_stream(&env, stream_id)?;
-
-        stream.donor.require_auth();
-
-        if stream.cancelled {
-            return Err(Error::StreamCancelled);
-        }
+        let mut stream = require_stream_donor(&env, stream_id)?;
 
         // Re-check that the NGO is still verified in the registry before
         // settling, updating state, or transferring new funds.
@@ -4554,11 +4536,7 @@ create_stream_inner(
             return Err(Error::InvalidAmount);
         }
 
-        let mut stream = load_stream(&env, stream_id)?;
-        stream.donor.require_auth();
-        if stream.cancelled {
-            return Err(Error::StreamCancelled);
-        }
+        let mut stream = require_stream_donor(&env, stream_id)?;
         if stream.status == StreamStatus::Paused {
             return Err(Error::StreamPaused);
         }
@@ -4648,14 +4626,8 @@ create_stream_inner(
             }
         }
 
-        let mut stream = load_stream(&env, stream_id)?;
-
-        stream.donor.require_auth();
+        let mut stream = require_stream_donor(&env, stream_id)?;
         let old_rate = stream.rate;
-
-        if stream.cancelled {
-            return Err(Error::StreamCancelled);
-        }
 
         if new_rate == stream.rate {
             return Ok(());
@@ -4702,13 +4674,7 @@ create_stream_inner(
     pub fn transfer_stream(env: Env, stream_id: u64, new_ngo: Address) -> Result<(), Error> {
         require_not_paused(&env)?;
 
-        let mut stream = load_stream(&env, stream_id)?;
-
-        stream.donor.require_auth();
-
-        if stream.cancelled {
-            return Err(Error::StreamCancelled);
-        }
+        let mut stream = require_stream_donor(&env, stream_id)?;
 
         if new_ngo == stream.donor {
             return Err(Error::SelfStream);

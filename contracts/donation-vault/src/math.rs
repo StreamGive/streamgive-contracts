@@ -44,21 +44,22 @@ pub fn seconds_to_deplete(rate: i128, balance: i128) -> Option<u64> {
 #[cfg(test)]
 mod test {
     use super::{accrued, seconds_to_deplete};
+    use common::test_helpers::{LARGE_AMOUNT, SAMPLE_DURATION, SECONDS_PER_DAY, STANDARD_AMOUNT};
     use proptest::prelude::*;
 
     #[test]
     fn zero_rate_accrues_nothing() {
-        assert_eq!(accrued(0, 100, 1_000), 0);
+        assert_eq!(accrued(0, 100, STANDARD_AMOUNT), 0);
     }
 
     #[test]
     fn negative_rate_accrues_nothing() {
-        assert_eq!(accrued(-5, 100, 1_000), 0);
+        assert_eq!(accrued(-5, 100, STANDARD_AMOUNT), 0);
     }
 
     #[test]
     fn zero_elapsed_accrues_nothing() {
-        assert_eq!(accrued(10, 0, 1_000), 0);
+        assert_eq!(accrued(10, 0, STANDARD_AMOUNT), 0);
     }
 
     #[test]
@@ -68,12 +69,12 @@ mod test {
 
     #[test]
     fn accrues_rate_times_elapsed_under_balance() {
-        assert_eq!(accrued(10, 5, 1_000), 50);
+        assert_eq!(accrued(10, 5, STANDARD_AMOUNT), 50);
     }
 
     #[test]
     fn caps_at_remaining_balance() {
-        assert_eq!(accrued(10, 1_000, 500), 500);
+        assert_eq!(accrued(10, SAMPLE_DURATION, 500), 500);
     }
 
     #[test]
@@ -86,7 +87,7 @@ mod test {
         // rate * elapsed overflows i128 well before either operand hits its
         // own max — these combinations all overflow the raw multiplication
         // and must saturate to `balance`, not panic or wrap.
-        assert_eq!(accrued(i128::MAX, 2, 1_000), 1_000);
+        assert_eq!(accrued(i128::MAX, 2, STANDARD_AMOUNT), STANDARD_AMOUNT);
         assert_eq!(accrued(i128::MAX / 2, u64::MAX, i128::MAX), i128::MAX);
         assert_eq!(accrued(1_000_000_000_000, u64::MAX, 500), 500);
     }
@@ -96,8 +97,8 @@ mod test {
         // Cancelling one ledger (or zero) after creation is the minimal
         // "rapid cancel" case — accrual over 0 or 1 second should be tiny
         // (or zero) and never negative.
-        for &rate in &[0i128, 1, 1_000, i128::MAX] {
-            for &balance in &[0i128, 1, 1_000, i128::MAX] {
+        for &rate in &[0i128, 1, STANDARD_AMOUNT, i128::MAX] {
+            for &balance in &[0i128, 1, STANDARD_AMOUNT, i128::MAX] {
                 assert_eq!(accrued(rate, 0, balance), 0);
                 let one_tick = accrued(rate, 1, balance);
                 assert!(one_tick >= 0);
@@ -114,7 +115,7 @@ mod test {
     #[test]
     fn invariants_hold_across_a_grid_of_inputs() {
         let rates = [0i128, 1, 7, 10_000, 1_000_000_000, i128::MAX / 2, i128::MAX];
-        let balances = [0i128, 1, 999, 1_000_000, i128::MAX];
+        let balances = [0i128, 1, 999, LARGE_AMOUNT, i128::MAX];
         let elapsed_steps = [0u64, 1, 2, 100, 10_000, u64::MAX];
 
         for &rate in &rates {
@@ -151,6 +152,7 @@ mod test {
     /// only samples at a few fixed points.
     mod fuzz {
         use super::accrued;
+        use common::test_helpers::{SAMPLE_DURATION, STANDARD_AMOUNT};
         use proptest::prelude::*;
 
         fn any_rate() -> impl Strategy<Value = i128> {
@@ -158,8 +160,8 @@ mod test {
                 any::<i128>(),
                 Just(0i128),
                 Just(i128::MAX),
-                0i128..=1_000,
-                (i128::MAX - 1_000)..=i128::MAX,
+                0i128..=STANDARD_AMOUNT,
+                (i128::MAX - STANDARD_AMOUNT)..=i128::MAX,
                 i128::MIN..=-1,
             ]
         }
@@ -173,8 +175,8 @@ mod test {
                 any::<u64>(),
                 Just(0u64),
                 Just(u64::MAX),
-                0u64..=1_000,
-                (u64::MAX - 1_000)..=u64::MAX,
+                0u64..=SAMPLE_DURATION,
+                (u64::MAX - SAMPLE_DURATION)..=u64::MAX,
             ]
         }
 
@@ -276,8 +278,8 @@ mod test {
 
     #[test]
     fn never_depletes_at_a_non_positive_rate() {
-        assert_eq!(seconds_to_deplete(0, 1_000), None);
-        assert_eq!(seconds_to_deplete(-5, 1_000), None);
+        assert_eq!(seconds_to_deplete(0, STANDARD_AMOUNT), None);
+        assert_eq!(seconds_to_deplete(-5, STANDARD_AMOUNT), None);
         assert_eq!(seconds_to_deplete(0, 0), None);
     }
 
@@ -289,7 +291,7 @@ mod test {
 
     #[test]
     fn exact_division_takes_exactly_balance_over_rate() {
-        assert_eq!(seconds_to_deplete(10, 1_000), Some(100));
+        assert_eq!(seconds_to_deplete(10, STANDARD_AMOUNT), Some(100));
         assert_eq!(seconds_to_deplete(1, 1), Some(1));
     }
 
@@ -297,13 +299,13 @@ mod test {
     fn partial_final_second_rounds_up() {
         // 1_000 / 300 = 3.33 — three seconds leave 100 unpaid, so a fourth
         // is needed.
-        assert_eq!(seconds_to_deplete(300, 1_000), Some(4));
+        assert_eq!(seconds_to_deplete(300, STANDARD_AMOUNT), Some(4));
         // One unit past an exact multiple still needs the extra second.
         assert_eq!(seconds_to_deplete(10, 101), Some(11));
         // And one unit short of the next multiple is still that many seconds.
         assert_eq!(seconds_to_deplete(10, 99), Some(10));
         // A balance below the rate finishes inside the first second.
-        assert_eq!(seconds_to_deplete(1_000, 1), Some(1));
+        assert_eq!(seconds_to_deplete(STANDARD_AMOUNT, 1), Some(1));
     }
 
     proptest! {
@@ -311,7 +313,7 @@ mod test {
         /// whole second (and never returns `None`) for values that fit in u64.
         #[test]
         fn positive_balance_never_depletes_in_zero_seconds(
-            rate in 1i128..1_000_000,
+            rate in 1i128..LARGE_AMOUNT,
             balance in 1i128..1_000_000_000_000,
         ) {
             let seconds = seconds_to_deplete(rate, balance)
@@ -322,7 +324,7 @@ mod test {
         /// More balance can never deplete sooner at the same rate.
         #[test]
         fn monotonic_in_balance(
-            rate in 1i128..1_000_000,
+            rate in 1i128..LARGE_AMOUNT,
             low in 1i128..1_000_000_000,
             extra in 0i128..1_000_000_000,
         ) {
@@ -339,7 +341,7 @@ mod test {
         /// and one second earlier it has not.
         #[test]
         fn accrued_matches_depletion_time(
-            rate in 1i128..1_000_000,
+            rate in 1i128..LARGE_AMOUNT,
             balance in 1i128..1_000_000_000_000,
         ) {
             let seconds = seconds_to_deplete(rate, balance).unwrap();
@@ -369,13 +371,13 @@ mod test {
     #[test]
     fn monthly_rate_worked_examples_match_the_docs() {
         const UNIT: i128 = 10_000_000; // one whole token, 7 decimals
-        const MONTH: u64 = 30 * 86_400; // 2,592,000 seconds
+        const MONTH: u64 = 30 * SECONDS_PER_DAY; // 2,592,000 seconds
 
         // (monthly tokens, rate, paid per 30 days, seconds to drain one month's amount)
         let examples: [(i128, i128, i128, u64); 3] = [
             (10, 38, 98_496_000, 2_631_579),
             (100, 385, 997_920_000, 2_597_403),
-            (1_000, 3_858, 9_999_936_000, 2_592_017),
+            (STANDARD_AMOUNT, 3_858, 9_999_936_000, 2_592_017),
         ];
         for (monthly, rate, paid, drain) in examples {
             let units = monthly * UNIT;

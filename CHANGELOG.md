@@ -37,6 +37,9 @@ This project does not yet follow a formal versioning scheme — each contract's
 
 ### Changed
 
+- `donation-vault`: single-stream donor entry points share donor authorization and
+  cancellation checks through `require_stream_donor`, and contract tests use shared
+  named constants for common amounts, rates, durations, and timestamps (#469, #470).
 - `ngo-registry`: split the 4,500-line `src/test.rs` into `src/tests/` modules for
   registration, verification, admin and paging, with shared fixtures in
   `tests/helpers.rs`. Same 244 tests; no behaviour change. See issue #395.

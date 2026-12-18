@@ -5,6 +5,7 @@
 
 use super::helpers::*;
 use crate::*;
+use common::test_helpers::{SAMPLE_TIMESTAMP, VERIFY_PERIOD_SECONDS};
 use soroban_sdk::testutils::{Address as _, Events as _, Ledger};
 use soroban_sdk::{symbol_short, vec, IntoVal, Vec};
 
@@ -817,7 +818,7 @@ fn approve_without_period_never_expires() {
 #[test]
 fn approve_stamps_verified_until_from_period() {
     let (env, client, admin) = setup();
-    env.ledger().with_mut(|l| l.timestamp = 1_000);
+    env.ledger().with_mut(|l| l.timestamp = SAMPLE_TIMESTAMP);
     client.set_verify_period(&500);
     let owner = Address::generate(&env);
     client.register(&owner, &String::from_str(&env, "Red Cross"));
@@ -829,18 +830,21 @@ fn approve_stamps_verified_until_from_period() {
 #[test]
 fn is_verified_holds_until_the_boundary_then_lapses() {
     let (env, client, admin) = setup();
-    client.set_verify_period(&1_000);
+    client.set_verify_period(&VERIFY_PERIOD_SECONDS);
     let owner = Address::generate(&env);
     client.register(&owner, &String::from_str(&env, "Red Cross"));
     client.approve_ngo(&admin, &owner);
-    assert_eq!(client.get_ngo(&owner).verified_until, Some(1_000));
+    assert_eq!(
+        client.get_ngo(&owner).verified_until,
+        Some(VERIFY_PERIOD_SECONDS)
+    );
 
     // One second before the expiry the entry is still verified.
     env.ledger().with_mut(|l| l.timestamp = 999);
     assert!(client.is_verified(&owner));
 
     // At the expiry exactly, and after it, it is treated as unverified.
-    env.ledger().with_mut(|l| l.timestamp = 1_000);
+    env.ledger().with_mut(|l| l.timestamp = SAMPLE_TIMESTAMP);
     assert!(!client.is_verified(&owner));
     env.ledger().with_mut(|l| l.timestamp = 1_001);
     assert!(!client.is_verified(&owner));
@@ -849,23 +853,23 @@ fn is_verified_holds_until_the_boundary_then_lapses() {
 #[test]
 fn get_ngo_reports_unverified_after_expiry() {
     let (env, client, admin) = setup();
-    client.set_verify_period(&1_000);
+    client.set_verify_period(&VERIFY_PERIOD_SECONDS);
     let owner = Address::generate(&env);
     client.register(&owner, &String::from_str(&env, "Red Cross"));
     client.approve_ngo(&admin, &owner);
 
-    env.ledger().with_mut(|l| l.timestamp = 1_000);
+    env.ledger().with_mut(|l| l.timestamp = SAMPLE_TIMESTAMP);
 
     let ngo = client.get_ngo(&owner);
     assert!(!ngo.verified);
     // The stored expiry is kept so an admin can still renew the entry.
-    assert_eq!(ngo.verified_until, Some(1_000));
+    assert_eq!(ngo.verified_until, Some(VERIFY_PERIOD_SECONDS));
 }
 
 #[test]
 fn renew_ngo_revives_a_lapsed_verification_and_emits_event() {
     let (env, client, admin) = setup();
-    client.set_verify_period(&1_000);
+    client.set_verify_period(&VERIFY_PERIOD_SECONDS);
     let owner = Address::generate(&env);
     client.register(&owner, &String::from_str(&env, "Red Cross"));
     client.approve_ngo(&admin, &owner);
@@ -894,7 +898,7 @@ fn renew_ngo_revives_a_lapsed_verification_and_emits_event() {
 #[test]
 fn renew_ngo_requires_admin_auth() {
     let (env, client, admin) = setup();
-    client.set_verify_period(&1_000);
+    client.set_verify_period(&VERIFY_PERIOD_SECONDS);
     let owner = Address::generate(&env);
     client.register(&owner, &String::from_str(&env, "Red Cross"));
     client.approve_ngo(&admin, &owner);
@@ -907,7 +911,7 @@ fn renew_ngo_requires_admin_auth() {
 #[test]
 fn renew_ngo_for_unregistered_ngo_fails() {
     let (env, client, _admin) = setup();
-    client.set_verify_period(&1_000);
+    client.set_verify_period(&VERIFY_PERIOD_SECONDS);
     let random = Address::generate(&env);
 
     assert_eq!(client.try_renew_ngo(&random), Err(Ok(Error::NotRegistered)));
@@ -916,7 +920,7 @@ fn renew_ngo_for_unregistered_ngo_fails() {
 #[test]
 fn renew_ngo_for_unapproved_ngo_fails() {
     let (env, client, _admin) = setup();
-    client.set_verify_period(&1_000);
+    client.set_verify_period(&VERIFY_PERIOD_SECONDS);
     let owner = Address::generate(&env);
     client.register(&owner, &String::from_str(&env, "Red Cross"));
 
@@ -937,7 +941,7 @@ fn renew_ngo_without_configured_period_fails() {
 #[test]
 fn renew_ngo_after_revoke_fails() {
     let (env, client, admin) = setup();
-    client.set_verify_period(&1_000);
+    client.set_verify_period(&VERIFY_PERIOD_SECONDS);
     let owner = Address::generate(&env);
     client.register(&owner, &String::from_str(&env, "Red Cross"));
     client.approve_ngo(&admin, &owner);
@@ -949,11 +953,14 @@ fn renew_ngo_after_revoke_fails() {
 #[test]
 fn revoke_clears_verified_until() {
     let (env, client, admin) = setup();
-    client.set_verify_period(&1_000);
+    client.set_verify_period(&VERIFY_PERIOD_SECONDS);
     let owner = Address::generate(&env);
     client.register(&owner, &String::from_str(&env, "Red Cross"));
     client.approve_ngo(&admin, &owner);
-    assert_eq!(client.get_ngo(&owner).verified_until, Some(1_000));
+    assert_eq!(
+        client.get_ngo(&owner).verified_until,
+        Some(VERIFY_PERIOD_SECONDS)
+    );
 
     client.revoke_ngo(&admin, &owner);
 
@@ -963,7 +970,7 @@ fn revoke_clears_verified_until() {
 #[test]
 fn renew_ngo_bumps_instance_and_ngo_ttl() {
     let (env, client, admin) = setup();
-    client.set_verify_period(&1_000);
+    client.set_verify_period(&VERIFY_PERIOD_SECONDS);
     let owner = Address::generate(&env);
     client.register(&owner, &String::from_str(&env, "Red Cross"));
     client.approve_ngo(&admin, &owner);
@@ -1025,7 +1032,7 @@ fn verification_status_revoked_after_revoke() {
 #[test]
 fn verification_status_expired_after_period_lapses() {
     let (env, client, admin) = setup();
-    client.set_verify_period(&1_000);
+    client.set_verify_period(&VERIFY_PERIOD_SECONDS);
     let owner = Address::generate(&env);
     client.register(&owner, &String::from_str(&env, "Red Cross"));
     client.approve_ngo(&admin, &owner);
@@ -1034,7 +1041,7 @@ fn verification_status_expired_after_period_lapses() {
         VerificationStatus::Verified
     );
 
-    env.ledger().with_mut(|l| l.timestamp = 1_000);
+    env.ledger().with_mut(|l| l.timestamp = SAMPLE_TIMESTAMP);
     assert_eq!(
         client.verification_status(&owner),
         VerificationStatus::Expired

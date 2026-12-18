@@ -5,6 +5,7 @@
 
 use super::helpers::*;
 use crate::*;
+use common::test_helpers::{SAMPLE_TIMESTAMP, SECONDS_PER_HOUR, VERIFY_PERIOD_SECONDS};
 use soroban_sdk::testutils::{
     Address as _, AuthorizedFunction, Events as _, Ledger, MockAuth, MockAuthInvoke,
 };
@@ -166,8 +167,8 @@ fn upgrade_with_timelock_disabled_succeeds() {
 #[test]
 fn upgrade_with_timelock_enabled_fails() {
     let (env, client, _admin) = setup();
-    env.ledger().with_mut(|l| l.timestamp = 1_000);
-    client.set_upgrade_delay(&3_600);
+    env.ledger().with_mut(|l| l.timestamp = SAMPLE_TIMESTAMP);
+    client.set_upgrade_delay(&SECONDS_PER_HOUR);
 
     let new_wasm_hash = BytesN::from_array(&env, &[7u8; 32]);
     let result = client.try_upgrade(&new_wasm_hash);
@@ -179,18 +180,18 @@ fn upgrade_with_timelock_enabled_fails() {
 fn set_upgrade_delay_stores_delay_and_publishes_event() {
     let (env, client, _admin) = setup();
 
-    client.set_upgrade_delay(&3_600);
+    client.set_upgrade_delay(&SECONDS_PER_HOUR);
 
-    assert_only_event(&env, &client, (symbol_short!("updelay"),), 3_600u64);
+    assert_only_event(&env, &client, (symbol_short!("updelay"),), SECONDS_PER_HOUR);
 
-    assert_eq!(client.upgrade_delay(), 3_600);
+    assert_eq!(client.upgrade_delay(), SECONDS_PER_HOUR);
 }
 
 #[test]
 fn propose_upgrade_records_pending_and_publishes_event() {
     let (env, client, _admin) = setup();
-    env.ledger().with_mut(|l| l.timestamp = 1_000);
-    client.set_upgrade_delay(&3_600);
+    env.ledger().with_mut(|l| l.timestamp = SAMPLE_TIMESTAMP);
+    client.set_upgrade_delay(&SECONDS_PER_HOUR);
 
     let new_wasm_hash = BytesN::from_array(&env, &[7u8; 32]);
 
@@ -211,8 +212,8 @@ fn propose_upgrade_records_pending_and_publishes_event() {
 #[test]
 fn propose_upgrade_replaces_previous_proposal() {
     let (env, client, _admin) = setup();
-    env.ledger().with_mut(|l| l.timestamp = 1_000);
-    client.set_upgrade_delay(&3_600);
+    env.ledger().with_mut(|l| l.timestamp = SAMPLE_TIMESTAMP);
+    client.set_upgrade_delay(&SECONDS_PER_HOUR);
 
     let first = BytesN::from_array(&env, &[1u8; 32]);
     let second = BytesN::from_array(&env, &[2u8; 32]);
@@ -238,8 +239,8 @@ fn propose_upgrade_requires_admin() {
 #[test]
 fn execute_upgrade_before_delay_elapsed_fails() {
     let (env, client, _admin) = setup();
-    env.ledger().with_mut(|l| l.timestamp = 1_000);
-    client.set_upgrade_delay(&3_600);
+    env.ledger().with_mut(|l| l.timestamp = SAMPLE_TIMESTAMP);
+    client.set_upgrade_delay(&SECONDS_PER_HOUR);
 
     let new_wasm_hash = env.deployer().upload_contract_wasm(Bytes::new(&env));
 
@@ -252,8 +253,8 @@ fn execute_upgrade_before_delay_elapsed_fails() {
 #[test]
 fn execute_upgrade_after_delay_elapsed_succeeds() {
     let (env, client, _admin) = setup();
-    env.ledger().with_mut(|l| l.timestamp = 1_000);
-    client.set_upgrade_delay(&3_600);
+    env.ledger().with_mut(|l| l.timestamp = SAMPLE_TIMESTAMP);
+    client.set_upgrade_delay(&SECONDS_PER_HOUR);
 
     let new_wasm_hash = env.deployer().upload_contract_wasm(Bytes::new(&env));
 
@@ -282,7 +283,7 @@ fn execute_upgrade_without_proposal_fails() {
 #[test]
 fn execute_upgrade_requires_admin() {
     let (env, client, _admin) = setup();
-    env.ledger().with_mut(|l| l.timestamp = 1_000);
+    env.ledger().with_mut(|l| l.timestamp = SAMPLE_TIMESTAMP);
     client.set_upgrade_delay(&1);
     let new_wasm_hash = env.deployer().upload_contract_wasm(Bytes::new(&env));
     client.propose_upgrade(&new_wasm_hash);
@@ -295,8 +296,8 @@ fn execute_upgrade_requires_admin() {
 #[test]
 fn cancel_upgrade_clears_pending_and_publishes_event() {
     let (env, client, _admin) = setup();
-    env.ledger().with_mut(|l| l.timestamp = 1_000);
-    client.set_upgrade_delay(&3_600);
+    env.ledger().with_mut(|l| l.timestamp = SAMPLE_TIMESTAMP);
+    client.set_upgrade_delay(&SECONDS_PER_HOUR);
 
     let new_wasm_hash = BytesN::from_array(&env, &[9u8; 32]);
 
@@ -323,8 +324,8 @@ fn cancel_upgrade_without_proposal_fails() {
 #[test]
 fn cancel_upgrade_requires_admin() {
     let (env, client, _admin) = setup();
-    env.ledger().with_mut(|l| l.timestamp = 1_000);
-    client.set_upgrade_delay(&3_600);
+    env.ledger().with_mut(|l| l.timestamp = SAMPLE_TIMESTAMP);
+    client.set_upgrade_delay(&SECONDS_PER_HOUR);
     let new_wasm_hash = BytesN::from_array(&env, &[9u8; 32]);
     client.propose_upgrade(&new_wasm_hash);
 
@@ -335,7 +336,7 @@ fn cancel_upgrade_requires_admin() {
 #[test]
 fn upgrade_preserves_ngo_entries_after_timelocked_upgrade() {
     let (env, client, admin) = setup();
-    env.ledger().with_mut(|l| l.timestamp = 1_000);
+    env.ledger().with_mut(|l| l.timestamp = SAMPLE_TIMESTAMP);
 
     let owner = Address::generate(&env);
     let name = String::from_str(&env, "Test NGO");
@@ -616,7 +617,7 @@ fn verify_period_defaults_to_zero() {
 #[test]
 fn set_verify_period_stores_value_and_emits_event() {
     let (env, client, _admin) = setup();
-    let period = 1_000u64;
+    let period = VERIFY_PERIOD_SECONDS;
     client.set_verify_period(&period);
 
     assert_eq!(
@@ -636,7 +637,7 @@ fn set_verify_period_stores_value_and_emits_event() {
 #[test]
 fn set_verify_period_requires_admin_auth() {
     let (env, client, admin) = setup();
-    client.set_verify_period(&1_000);
+    client.set_verify_period(&VERIFY_PERIOD_SECONDS);
 
     assert_sole_auth(&env, &client, &admin, "set_verify_period");
 }
@@ -644,15 +645,21 @@ fn set_verify_period_requires_admin_auth() {
 #[test]
 fn set_verify_period_does_not_change_existing_approvals() {
     let (env, client, admin) = setup();
-    client.set_verify_period(&1_000);
+    client.set_verify_period(&VERIFY_PERIOD_SECONDS);
     let owner = Address::generate(&env);
     client.register(&owner, &String::from_str(&env, "Red Cross"));
     client.approve_ngo(&admin, &owner);
-    assert_eq!(client.get_ngo(&owner).verified_until, Some(1_000));
+    assert_eq!(
+        client.get_ngo(&owner).verified_until,
+        Some(VERIFY_PERIOD_SECONDS)
+    );
 
     // Raising the period only affects future approvals and renewals.
     client.set_verify_period(&5_000);
-    assert_eq!(client.get_ngo(&owner).verified_until, Some(1_000));
+    assert_eq!(
+        client.get_ngo(&owner).verified_until,
+        Some(VERIFY_PERIOD_SECONDS)
+    );
 }
 
 // ── remove_ngo ────────────────────────────────────────────────────────────────

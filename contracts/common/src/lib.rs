@@ -2,6 +2,8 @@
 //! Shared constants used by the StreamGive contracts.
 #![no_std]
 
+pub mod test_helpers;
+
 /// Approximate ledgers per day at a 5-second close time. Used to express
 /// storage TTLs (which the network counts in ledgers, not wall time) in
 /// human terms.

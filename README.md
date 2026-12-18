@@ -203,6 +203,8 @@ contracts, deploys `ngo-registry` and `donation-vault` to Stellar
 testnet (initializing each atomically via `__constructor`), applies any
 optional vault configuration, verifies `admin()`, and writes the resulting
 contract IDs and Wasm SHA-256 hashes to [`deployments.json`](deployments.json).
+For a script-by-script reference covering inputs and on-chain effects, see
+[`scripts/README.md`](scripts/README.md).
 
 ### Prerequisites
 
@@ -313,7 +315,7 @@ the numeric code below (e.g. a failed `try_withdraw` surfacing `Error(5)`).
 ### `donation-vault`
 
 Codes are append-only and never renumbered; the `donation-vault` enum is
-currently allocated up to code 41. See [docs/UPGRADE_POLICY.md](docs/UPGRADE_POLICY.md). "Admin-gated" entry points first call
+currently allocated up to code 45. See [docs/UPGRADE_POLICY.md](docs/UPGRADE_POLICY.md). "Admin-gated" entry points first call
 `require_admin`, so they can also return `NotInitialized` (no admin) or
 `AdminRenounced`.
 
@@ -358,6 +360,9 @@ currently allocated up to code 41. See [docs/UPGRADE_POLICY.md](docs/UPGRADE_POL
 | 37 | `NoTreasury` | `sweep_surplus` was called before a treasury was configured, so the surplus has nowhere to go. | `sweep_surplus` |
 | 38 | `SweepExceedsSurplus` | `sweep_surplus` or `sweep_surplus_to` was asked to move more than the surplus above the token's committed balance, which would dip into stream funds. | `sweep_surplus`, `sweep_surplus_to` |
 | 39 | `StreamTooShort` | A stream's deposit would deplete in fewer seconds than the admin-configured `min_duration`. Distinct from `InvalidAmount`, which only covers zero or negative amounts. | `create_stream`, `create_stream_with_start`, `create_stream_with_memo`, `modify_rate` |
+| 40 | `NotStreamOwner` | `cancel_streams` included a stream belonging to a different donor, so the whole batch was rejected. | `cancel_streams` |
+| 41 | `DepositTooHigh` | A stream deposit or top-up would push the stream balance above the admin-configured `max_deposit_per_stream`. | `create_stream`, `create_stream_with_start`, `create_stream_with_memo`, `top_up` |
+| 42 | `InvalidSweepDestination` | `sweep_surplus` or `sweep_surplus_to` named the vault itself as the destination. | `sweep_surplus`, `sweep_surplus_to` |
 | 43 | `StreamDrained` | `pause_stream` called on a stream that already paid out in full (status `Drained`). It was not cancelled. | `pause_stream` |
 | 44 | `StreamEmpty` | `pause_stream` called on a stream whose balance is zero but that is neither cancelled, drained nor paused. | `pause_stream` |
 | 45 | `InvalidRegistry` | `set_registry` was given an address that does not answer the registry's `ngo_count` probe: a plain account, the vault itself, or an unrelated contract. | `set_registry` |
