@@ -106,6 +106,16 @@ This project does not yet follow a formal versioning scheme — each contract's
 - `donation-vault`: donor-gated `set_memo(stream_id, memo)` replaces or clears a
   stream's memo up to `MAX_MEMO_BYTES` (32 bytes), rejects cancelled streams,
   and emits `memoset` with the old and new memo.
+- `donation-vault`: optional per-token total deposit cap. The admin sets it with
+  `set_token_cap(token, cap)` and removes it with `clear_token_cap(token)`;
+  `token_cap(token)` reads it back. `create_stream` and `top_up` reject a deposit
+  that would push `committed_balance(token)` above the cap with
+  `Error::TokenCapExceeded` (code 46), and `preview_stream` reports the same
+  error. Lowering the cap below the current committed balance leaves existing
+  streams running. Emits `tokcapset` and `tokcapclr`. See issue #437.
+- `donation-vault`: read-only `stream_summary(stream_id)` view returning the
+  stored stream together with its pending accrual, net payout, fee, and
+  projected depletion time in one call. A paused stream reports zero accrual.
 
 ### Added
 
