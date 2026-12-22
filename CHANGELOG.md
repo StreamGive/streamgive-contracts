@@ -103,6 +103,9 @@ This project does not yet follow a formal versioning scheme — each contract's
 - `donation-vault`: donor-gated `set_memo(stream_id, memo)` replaces or clears a
   stream's memo up to `MAX_MEMO_BYTES` (32 bytes), rejects cancelled streams,
   and emits `memoset` with the old and new memo.
+- `donation-vault`: regression test that every `#[contractevent]` topic in the
+  contracts is named in `docs/EVENTS.md`, so the event reference cannot drift
+  from the code.
 
 ### Added
 
