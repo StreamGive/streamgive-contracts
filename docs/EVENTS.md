@@ -428,6 +428,30 @@ Emitted by `clear_token_fee_bps` when an admin removes a per-token fee override.
 After clearing, streams using this token fall back to the global `fee_bps` setting.
 If no override existed for the token, the call is a clean no-op and no event is emitted.
 
+### `tokcapset`
+
+Emitted by `set_token_cap` when an admin configures a per-token total deposit cap.
+
+| | |
+|---|---|
+| Topics | `("tokcapset", token: Address)` |
+| Data | `cap: i128` (the maximum total committed balance for the token) |
+
+Deposits and top-ups that would push the token's total committed balance above
+`cap` are rejected with `TokenCapExceeded`.
+
+### `tokcapclr`
+
+Emitted by `clear_token_cap` when an admin removes a per-token total deposit cap.
+
+| | |
+|---|---|
+| Topics | `("tokcapclr", token: Address)` |
+| Data | `()` (no payload) |
+
+After clearing, committed balance for the token is uncapped. If no cap was set
+for the token, the call is a clean no-op and no event is emitted.
+
 ### `treasset`
 
 Emitted by `set_treasury` when an admin changes where protocol fees are paid.
