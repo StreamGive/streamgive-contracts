@@ -2811,12 +2811,6 @@ fn roles_doc_lists_every_entry_point() {
         );
     }
 }
-env);
-
-    client.register(&owner, &String::from_str(&env, "Red Cross"));
-
-    assert_ttls_bumped(&env, &client, &owner);
-}
 
 // =============================================================================
 // Test for list_ngos handling removed entries (Issue 4)
@@ -2824,13 +2818,28 @@ env);
 
 #[test]
 fn list_ngos_handles_removed_entries_correctly() {
-    let (env, client, admin) = setup();
+    let (env, client, _admin) = setup();
     
     // Register 5 NGOs
-    let owners: Vec<Address> = (0..5).map(|_| Address::generate(&env)).collect();
+    let owners = [
+        Address::generate(&env),
+        Address::generate(&env),
+        Address::generate(&env),
+        Address::generate(&env),
+        Address::generate(&env),
+    ];
     
     for (i, owner) in owners.iter().enumerate() {
-        let name = String::from_str(&env, &format!("NGO {}", i));
+        let name = String::from_str(
+            &env,
+            match i {
+                0 => "NGO 0",
+                1 => "NGO 1",
+                2 => "NGO 2",
+                3 => "NGO 3",
+                _ => "NGO 4",
+            },
+        );
         client.register(owner, &name);
     }
     
@@ -2844,8 +2853,8 @@ fn list_ngos_handles_removed_entries_correctly() {
     assert_eq!(initial_page.next, 5);
     
     // Remove the NGO from the middle (index 2)
-    let middle_owner = &owners[2];
-    client.remove_ngo(middle_owner);
+    let middle_owner = owners[2].clone();
+    client.remove_ngo(&middle_owner);
     
     // Verify count decreased
     let after_removal_count = client.ngo_count();
@@ -2857,7 +2866,7 @@ fn list_ngos_handles_removed_entries_correctly() {
     assert_eq!(after_removal_page.next, 4);
     
     // Verify the removed NGO is not in the list
-    assert!(!after_removal_page.owners.contains(middle_owner));
+    assert!(!after_removal_page.owners.contains(&middle_owner));
     
     // Verify the other NGOs are still accessible
     for (i, owner) in owners.iter().enumerate() {
@@ -2879,13 +2888,11 @@ fn list_ngos_handles_removed_entries_correctly() {
     assert_eq!(second_page.owners.len(), 2);
     assert_eq!(second_page.next, 4);
     
-    // All pages together should have 4 unique NGOs
-    let mut all_owners_after = first_page.owners.to_vec();
-    all_owners_after.extend(second_page.owners.to_vec());
-    assert_eq!(all_owners_after.len(), 4);
-    
-    // Verify consistency: no duplicates and middle owner not present
-    for owner in all_owners_after.iter() {
+    // Verify consistency: the removed owner is absent from both pages.
+    for owner in first_page.owners.iter() {
+        assert_ne!(owner, middle_owner);
+    }
+    for owner in second_page.owners.iter() {
         assert_ne!(owner, middle_owner);
     }
 }

@@ -47,7 +47,8 @@ fn assert_last_event<T: IntoVal<Env, Val>, D: IntoVal<Env, Val>>(env: &Env, topi
 /// last one (issue #344).
 fn count_events_with_topic(env: &Env, topic0: Symbol) -> u32 {
     let all = env.events().all();
-    let expected = ScVal::try_from_val(env, &topic0.into_val(env)).unwrap();
+    let topic_val: Val = topic0.into_val(env);
+    let expected = ScVal::try_from_val(env, &topic_val).unwrap();
     all.events()
         .iter()
         .filter(|event| {
@@ -443,7 +444,7 @@ fn allowed_tokens_is_empty_when_unconfigured() {
 fn accept_admin_without_proposal_fails() {
     let s = setup();
     let result = s.client.try_accept_admin();
-    assert_eq!(result, Err(Ok(Error::NoPendingAdmin)));
+    assert_eq!(result, Err(Ok(Error::NoPendingOwnerTransfer)));
 }
 
 // ── Issue #72 ─────────────────────────────────────────────────────────────────
@@ -2951,10 +2952,11 @@ fn admin_functions_before_init_return_not_initialized() {
 
     // accept_admin doesn't go through require_admin — it reads the pending
     // proposal directly, so before init there is nothing to accept. That's
-    // NoPendingAdmin rather than NotInitialized, but it still fails closed.
+    // NoPendingOwnerTransfer rather than NotInitialized, but it still fails
+    // closed.
     assert_eq!(
         client.try_accept_admin(),
-        Err(Ok(Error::NoPendingAdmin)),
+        Err(Ok(Error::NoPendingOwnerTransfer)),
         "accept_admin() must fail closed before init"
     );
 }
@@ -6768,27 +6770,6 @@ fn roles_doc_lists_every_entry_point() {
         );
     }
 }
-        .create_stream(&s.donor, &s.ngo, &s.token.address, &1_000, &10);
-    s.env.ledger().with_mut(|l| l.timestamp += 100);
-
-    s.client.transfer_stream(&stream_id, &new_ngo);
-
-    assert_eq!(
-        s.client.get_stream(&stream_id).status,
-        StreamStatus::Drained
-    );
-    assert_nth_last_event(
-        &s.env,
-        1,
-        (symbol_short!("drained"), stream_id),
-        (1_000i128,),
-    );
-    assert_last_event(
-        &s.env,
-        (symbol_short!("transfer"), stream_id),
-        (s.ngo.clone(), new_ngo.clone(), 1_000i128),
-    );
-}
 
 // =============================================================================
 // Property tests for fee calculation invariants (Issue 1)
@@ -6871,7 +6852,7 @@ fn accrual_with_max_elapsed_and_large_rate_never_overflows() {
 
     let stream_id = s
         .client
-        .create_stream(&s.donor, &s.ngo, &s.token.address, &balance, &i128::MAX / 2);
+        .create_stream(&s.donor, &s.ngo, &s.token.address, &balance, &(i128::MAX / 2));
 
     // Advance time to u64::MAX
     s.env.ledger().with_mut(|l| l.timestamp += u64::MAX);

@@ -457,6 +457,8 @@ pub enum Error {
     ContractPaused = 6,
     FeeTooHigh = 7,
     NoPendingAdmin = 8,
+    /// `accept_admin` was called without a pending owner transfer.
+    NoPendingOwnerTransfer = 40,
     /// A stream's `balance` or `withdrawn` (or the stream-id counter) would
     /// leave its type's range. Returned instead of letting the release
     /// profile's overflow checks panic and abort the transaction.
@@ -1395,7 +1397,7 @@ impl DonationVault {
             .storage()
             .instance()
             .get(&DataKey::PendingAdmin)
-            .ok_or(Error::NoPendingAdmin)?;
+            .ok_or(Error::NoPendingOwnerTransfer)?;
         pending.require_auth();
 
         env.storage().instance().set(&DataKey::Admin, &pending);
@@ -2706,7 +2708,8 @@ impl DonationVault {
         deposit: i128,
         rate: i128,
     ) -> Result<u64, Error> {
-        create_stream_inner(env, donor, ngo, token, deposit, rate, None, Bytes::new(&env))
+        let memo = Bytes::new(&env);
+        create_stream_inner(env, donor, ngo, token, deposit, rate, None, memo)
     }
 
     /// Creates a stream with a cliff: it stays idle until `start`, so nothing
@@ -2765,7 +2768,8 @@ impl DonationVault {
         rate: i128,
         start: u64,
     ) -> Result<u64, Error> {
-        create_stream_inner(env, donor, ngo, token, deposit, rate, Some(start), Bytes::new(&env))
+        let memo = Bytes::new(&env);
+        create_stream_inner(env, donor, ngo, token, deposit, rate, Some(start), memo)
     }
 
     /// Creates a stream that begins accruing immediately, tagged with an
