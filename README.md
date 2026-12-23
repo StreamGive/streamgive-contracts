@@ -419,6 +419,7 @@ currently allocated up to code 49. See [docs/UPGRADE_POLICY.md](docs/UPGRADE_POL
 | 43 | `StreamDrained` | `pause_stream` called on a stream that already paid out in full (status `Drained`). It was not cancelled. | `pause_stream` |
 | 44 | `StreamEmpty` | `pause_stream` called on a stream whose balance is zero but that is neither cancelled, drained nor paused. | `pause_stream` |
 | 45 | `InvalidRegistry` | `set_registry` was given an address that does not answer the registry's `ngo_count` probe: a plain account, the vault itself, or an unrelated contract. | `set_registry` |
+| 46 | `TokenCapExceeded` | A deposit or top-up would push the token's committed balance above the admin-configured per-token cap (`set_token_cap`). | `create_stream`, `create_stream_with_start`, `create_stream_with_memo`, `top_up` |
 | 47 | `StreamNotActive` | `reduce_balance` settled a stream that is no longer `Active` (for example, settlement emptied the balance and marked it `Drained`). | `reduce_balance` |
 | 48 | `AmountTooLarge` | `reduce_balance` was given an amount equal to or greater than the stream's settled balance; a reduction must leave a positive balance. Use `cancel_stream` to return the full remainder. | `reduce_balance` |
 | 49 | `StreamAlreadyCancelled` | `cancel_stream`, `cancel_streams`, or `rescue_stream` was called on a stream already closed out. Distinct from `StreamCancelled`, which reports a blocked mutation on a cancelled stream. | `cancel_stream`, `cancel_streams`, `rescue_stream` |
