@@ -919,3 +919,51 @@ fn roles_doc_lists_every_entry_point() {
         );
     }
 }
+
+/// Every `#[contractevent(topics = ["..."])]` topic string declared in the
+/// contract's source, read from `lib.rs`.
+fn contractevent_topics(source: &str) -> impl Iterator<Item = &str> {
+    source.lines().filter_map(|line| {
+        let after = line.trim_start().strip_prefix("#[contractevent(topics = [\"")?;
+        let end = after.find('"')?;
+        Some(&after[..end])
+    })
+}
+
+/// Every `### \`topic\`` heading between `start_heading` and the next `## `
+/// heading (or end of file) in a doc like `docs/EVENTS.md`.
+fn doc_topic_headings<'a>(doc: &'a str, start_heading: &'a str) -> impl Iterator<Item = &'a str> {
+    doc.lines()
+        .skip_while(move |line| line.trim() != start_heading)
+        .skip(1)
+        .take_while(|line| !line.starts_with("## "))
+        .filter_map(|line| line.strip_prefix("### `"))
+        .filter_map(|rest| rest.strip_suffix('`'))
+}
+
+/// `docs/EVENTS.md` must document every event topic the contract can
+/// publish. Fails when a new event is added, or an existing one's topic
+/// string is renamed, without a matching entry under the ngo-registry
+/// section.
+#[test]
+fn events_doc_lists_every_topic() {
+    const SOURCE: &str = include_str!("../lib.rs");
+    const EVENTS_DOC: &str = include_str!("../../../../docs/EVENTS.md");
+    const HEADING: &str = "## `ngo-registry`";
+
+    assert!(
+        contractevent_topics(SOURCE).count() > 0,
+        "found no #[contractevent(topics = [...])] attributes: has lib.rs moved?"
+    );
+    assert!(
+        doc_topic_headings(EVENTS_DOC, HEADING).count() > 0,
+        "found no `### ...` topic headings under {HEADING} in docs/EVENTS.md"
+    );
+
+    for topic in contractevent_topics(SOURCE) {
+        assert!(
+            doc_topic_headings(EVENTS_DOC, HEADING).any(|doc_topic| doc_topic == topic),
+            "`{topic}` is an ngo-registry event topic with no entry in docs/EVENTS.md"
+        );
+    }
+}

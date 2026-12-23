@@ -207,12 +207,56 @@ so an indexer can learn the contract's admin from deployment events alone.
 
 ### `upgrade`
 
-Emitted by `upgrade` when an admin replaces the registry's Wasm bytecode.
+Emitted by `upgrade` (immediate replacement) or `execute_upgrade` (after a
+timelocked proposal) when the registry's Wasm bytecode is replaced.
 
 | | |
 |---|---|
 | Topics | `("upgrade",)` |
 | Data | `new_wasm_hash: BytesN<32>` |
+
+`upgrade` only publishes this while the upgrade timelock is disabled (a
+configured `upgrade_delay` of zero); with a non-zero delay it returns
+`UpgradeTimelockEnabled`, and the code change happens through
+`propose_upgrade` / `execute_upgrade` instead.
+
+### `uppropose`
+
+Emitted by `propose_upgrade` when an admin records the Wasm hash to upgrade to
+and starts the configured timelock.
+
+| | |
+|---|---|
+| Topics | `("uppropose", new_wasm_hash: BytesN<32>)` |
+| Data | `executable_at: u64` |
+
+`executable_at` is the ledger timestamp before which `execute_upgrade` returns
+`UpgradeDelayNotElapsed`. Proposing again replaces any pending proposal and
+restarts the timer.
+
+### `upcancel`
+
+Emitted by `cancel_upgrade` when an admin withdraws a pending proposal before
+it is executed.
+
+| | |
+|---|---|
+| Topics | `("upcancel",)` |
+| Data | `new_wasm_hash: BytesN<32>` |
+
+The hash is the one that was pending, so an indexer can correlate the
+cancellation with the earlier `uppropose`. Fails with `NoPendingUpgrade` when
+nothing is proposed.
+
+### `updelay`
+
+Emitted by `set_upgrade_delay` when an admin changes how long the upgrade
+timelock lasts.
+
+| | |
+|---|---|
+| Topics | `("updelay",)` |
+| Data | `delay: u64` (the new delay in seconds; `0` disables the timelock and re-enables the immediate `upgrade` entry point) |
 
 ### `apadd`
 
@@ -872,7 +916,7 @@ the NGO first, so the new rate only ever applies going forward. `settled` report
 the gross amount settled to the NGO at the old rate. The event records both rates
 so an indexer can calculate the change without another state query.
 
-### `transfer_stream`
+### `transfer`
 
 Emitted by `transfer_stream` when a donor reassigns an ongoing stream to a
 different NGO.
