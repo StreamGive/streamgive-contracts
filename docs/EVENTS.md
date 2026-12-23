@@ -469,6 +469,36 @@ The event carries the full new value so an indexer can track the minimum
 without polling `min_deposit()`. A negative value fails with `InvalidAmount`
 and emits nothing.
 
+### `tokcapset`
+
+Emitted by `set_token_cap` when an admin sets the maximum total committed
+balance the vault may hold for a token.
+
+| | |
+|---|---|
+| Topics | `("tokcapset", token: Address)` |
+| Data | `cap: i128` |
+
+`create_stream` and `top_up` reject a deposit that would push the token's
+committed balance above `cap` with `TokenCapExceeded`. Lowering the cap below
+the current committed balance is allowed — existing streams are unaffected,
+and new deposits are rejected until withdrawals or cancellations bring the
+committed balance back below the cap. A non-positive `cap` fails with
+`InvalidAmount` and emits nothing.
+
+### `tokcapclr`
+
+Emitted by `clear_token_cap` when an admin removes the total deposit cap for
+a token.
+
+| | |
+|---|---|
+| Topics | `("tokcapclr", token: Address)` |
+| Data | `()` (no payload) |
+
+After this event, the token's committed balance is uncapped. Clearing a token
+that has no cap set is a no-op and emits nothing.
+
 ### `maxstrm`
 
 Emitted by `set_max_streams_per_donor` when the lifetime per-donor creation
