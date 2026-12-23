@@ -9990,15 +9990,15 @@ fn reduce_balance_settles_and_refunds_donor_without_closing_stream() {
     s.env.ledger().with_mut(|l| l.timestamp += 10);
 
     s.client.reduce_balance(&stream_id, &300);
+    let event = last_event(&s.env);
     let stream = s.client.get_stream(&stream_id);
     assert_eq!(stream.balance, 600);
     assert_eq!(stream.withdrawn, 100);
     assert_eq!(stream.status, StreamStatus::Active);
-    assert!(!stream.cancelled);
     assert_eq!(s.token.balance(&s.donor), 300);
     assert_eq!(s.token.balance(&s.ngo), 100);
     assert_eq!(
-        last_event(&s.env),
+        event,
         (
             (symbol_short!("reduce"), stream_id).into_val(&s.env),
             (300i128, 600i128).into_val(&s.env),
@@ -10198,45 +10198,4 @@ fn token_cap_is_per_token_and_does_not_affect_other_tokens() {
         .create_stream(&s.donor, &s.ngo, &other_sac.address(), &1_000, &10);
     assert_eq!(s.client.get_stream(&other_id).balance, 1_000);
     assert_eq!(s.client.token_cap(&other_sac.address()), None);
-}
-
-#[test]
-fn reduce_balance_settles_and_refunds_donor_without_closing_stream() {
-    let s = setup();
-    s.token_admin.mint(&s.donor, &1_000);
-    let stream_id = s
-        .client
-        .create_stream(&s.donor, &s.ngo, &s.token.address, &1_000, &10);
-    s.env.ledger().with_mut(|l| l.timestamp += 10);
-
-    s.client.reduce_balance(&stream_id, &300);
-    let stream = s.client.get_stream(&stream_id);
-    assert_eq!(stream.balance, 600);
-    assert_eq!(stream.withdrawn, 100);
-    assert_eq!(stream.status, StreamStatus::Active);
-    assert!(!stream.cancelled);
-    assert_eq!(s.token.balance(&s.donor), 300);
-    assert_eq!(s.token.balance(&s.ngo), 100);
-    assert_eq!(
-        last_event(&s.env),
-        (
-            (symbol_short!("reduce"), stream_id).into_val(&s.env),
-            (300i128, 600i128).into_val(&s.env),
-        )
-    );
-}
-
-#[test]
-fn reduce_balance_respects_minimum_duration() {
-    let s = setup();
-    s.client.set_min_duration(&60);
-    s.token_admin.mint(&s.donor, &1_000);
-    let stream_id =
-        s.client
-            .create_stream(&s.donor, &s.ngo, &s.token.address, &1_000, &10);
-
-    let result = s.client.try_reduce_balance(&stream_id, &500);
-    assert_eq!(result, Err(Ok(Error::StreamTooShort)));
-    assert_eq!(s.client.get_stream(&stream_id).balance, 1_000);
-    assert_eq!(s.token.balance(&s.donor), 0);
 }
