@@ -593,9 +593,23 @@ fn reject_ngo_publishes_distinct_reason_codes() {
     client.register(&a, &String::from_str(&env, "A"));
     client.register(&b, &String::from_str(&env, "B"));
 
+    // Each call's events are asserted immediately, before the next call's
+    // top-level invocation resets the buffer, so both reason codes are
+    // actually checked rather than only the last one left standing.
     client.reject_ngo(&admin, &a, &1);
-    client.reject_ngo(&admin, &b, &99);
+    assert_eq!(
+        env.events().all(),
+        vec![
+            &env,
+            (
+                client.address.clone(),
+                (symbol_short!("rejected"), a.clone()).into_val(&env),
+                1u32.into_val(&env),
+            ),
+        ]
+    );
 
+    client.reject_ngo(&admin, &b, &99);
     assert_eq!(
         env.events().all(),
         vec![
