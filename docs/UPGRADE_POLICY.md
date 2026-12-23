@@ -86,8 +86,15 @@ In both cases the pull request must include a test that writes an entry in
 the **old** layout, runs the new code against it, and checks that it reads
 back correctly.
 
-The contracts have no migration entry point or schema version today. The
-first change that needs one adds it, following pattern 2.
+The contracts have no explicit migration entry point or schema version today.
+Layout-sensitive changes use versioned keys and lazy migration (pattern 1)
+unless a future release adds an explicit migration, following pattern 2.
+
+`donation-vault` currently uses pattern 1 for streams. New records are written
+under `DataKey::StreamV2(u64)`. When that key is absent, the first read decodes
+the legacy 12-field record at `DataKey::Stream(u64)`, converts it to the
+current 11-field `Stream` with cancellation derived from `StreamStatus`, and
+writes it to `DataKey::StreamV2(u64)`. No manual migration call is required.
 
 ### Upgrade procedure
 
@@ -96,8 +103,9 @@ For any upgrade of a deployed contract:
 1. `pause` the vault (fund-moving entry points stop; `cancel_stream` still
    works, so donors can always exit).
 2. Call `upgrade` with the new Wasm hash. It emits an `upgrade` event.
-3. If the release includes a migration (pattern 2), run `migrate` until it
-   reports completion.
+3. If the release includes an explicit migration (pattern 2), run `migrate`
+   until it reports completion. Pattern 1 entries migrate lazily as they are
+   first accessed.
 4. Spot-check with read-only calls (`get_config`, `get_stream` on old and
    new streams).
 5. `unpause`.

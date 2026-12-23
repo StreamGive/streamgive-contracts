@@ -20,7 +20,7 @@ entry point, update the table in the same PR.
 | **Donor** | The address that funded a stream (`stream.donor`), or the `donor` argument when creating one. | That address must sign. |
 | **NGO** | The stream's recipient (`stream.ngo`), or the `ngo` argument of the vault's NGO-scoped calls. In the registry, the `owner` of an NGO entry. | That address must sign. The NGO's payout address (`set_payout_address`) receives funds but cannot authorize anything. |
 | **Deployer** | Whoever deploys the contract. | `__constructor` runs once, inside the deploy transaction, and cannot be called again. |
-| **Anyone** | Any caller. | No `require_auth`. Views only read state. `extend_stream` and `touch_ngo` only extend TTLs. |
+| **Anyone** | Any caller. | No `require_auth`. Views only read state. `bump_stream_ttl` and `bump_ngo_ttl` only extend TTLs. |
 
 There is no **treasury** role. The treasury address receives protocol fees and
 `sweep_surplus` transfers, but no entry point requires its signature. Only the
@@ -55,11 +55,16 @@ for what works while the vault is paused, and the
 | `set_max_streams_per_donor` | Admin | |
 | `set_max_rate` | Admin | |
 | `clear_max_rate` | Admin | |
+| `set_max_deposit_per_stream` | Admin | |
+| `clear_max_deposit_per_stream` | Admin | |
+| `set_token_cap` | Admin | |
+| `clear_token_cap` | Admin | |
 | `set_min_duration` | Admin | |
 | `set_registry` | Admin | |
 | `clear_registry` | Admin | |
 | `rescue_stream` | Admin | Only while the vault is paused. |
 | `sweep_surplus` | Admin | Sends to the configured treasury. |
+| `sweep_surplus_to` | Admin | Sends to an explicit destination; no treasury needed. |
 | `upgrade` | Admin | Only while `upgrade_delay` is zero. |
 | `set_upgrade_delay` | Admin | |
 | `propose_upgrade` | Admin | |
@@ -68,30 +73,41 @@ for what works while the vault is paused, and the
 | `create_stream` | Donor | The `donor` argument signs and pays the deposit. |
 | `create_stream_with_start` | Donor | As `create_stream`. |
 | `create_stream_with_memo` | Donor | As `create_stream`. |
+| `set_memo` | Donor | The stream's donor. Rejected on a cancelled stream. |
 | `top_up` | Donor | The stream's donor. |
 | `modify_rate` | Donor | The stream's donor. |
+| `reduce_balance` | Donor | The stream's donor. Withdraws uncommitted balance back to the donor without cancelling the stream. |
 | `transfer_stream` | Donor | The stream's donor. |
 | `pause_stream` | Donor | The stream's donor. |
 | `resume_stream` | Donor | The stream's donor. |
 | `cancel_stream` | Donor | The stream's donor. Works while the vault is paused. |
+| `cancel_streams` | Donor | Every listed stream must belong to the same donor, which signs once. All-or-nothing. Works while the vault is paused. |
 | `withdraw` | NGO | The stream's NGO. |
 | `withdraw_batch` | NGO | All streams must share one NGO, which signs. |
 | `withdraw_all` | NGO | The `ngo` argument signs, once the page contains a stream. An empty page needs no signature and moves nothing. |
 | `set_payout_address` | NGO | The `ngo` argument signs. |
-| `extend_stream` | Anyone | TTL bump only. |
+| `bump_stream_ttl` | Anyone | TTL bump only. |
 | `total_donated` | Anyone | View. |
 | `total_withdrawn` | Anyone | View. |
 | `total_fees_collected` | Anyone | View. |
 | `admin` | Anyone | View. |
 | `pending_admin` | Anyone | View. |
 | `get_stream` | Anyone | View. |
+| `has_stream` | Anyone | View. |
 | `get_streams` | Anyone | View. |
 | `streams_by_donor` | Anyone | View. |
+| `donor_totals` | Anyone | View. |
+| `donor_stream_count` | Anyone | View. Counts every stream the donor has created, cancelled ones included. |
+| `remaining_stream_slots` | Anyone | View. Returns the per-donor cap minus streams created, clamped at zero. |
 | `streams_by_ngo` | Anyone | View. |
+| `ngo_stream_count` | Anyone | View. Counts every stream associated with the NGO, including cancelled and drained ones. |
+| `active_streams_by_ngo` | Anyone | View. Pages only `Active` and `Paused` streams. |
 | `stream_count` | Anyone | View. |
 | `pending_accrual` | Anyone | View. |
 | `depletion_time` | Anyone | View. |
+| `preview_stream` | Anyone | View. Estimates duration, token fee and validation errors before creation. |
 | `pending_payout` | Anyone | View. |
+| `stream_summary` | Anyone | View. |
 | `pending_refund` | Anyone | View. |
 | `paused` | Anyone | View. |
 | `get_config` | Anyone | View. |
@@ -99,12 +115,17 @@ for what works while the vault is paused, and the
 | `fee_bps` | Anyone | View. |
 | `max_fee_bps` | Anyone | View. |
 | `token_fee_bps` | Anyone | View. |
+| `has_token_fee_override` | Anyone | View. Reports whether the token has a configured fee override rather than using the global default. |
+| `batch_limits` | Anyone | View. Returns the batch and page caps enforced by batch and paginated entry points. |
 | `allowed_tokens` | Anyone | View. |
 | `min_deposit` | Anyone | View. |
 | `cancel_grace_ledgers` | Anyone | View. |
 | `max_streams_per_donor` | Anyone | View. |
 | `max_rate` | Anyone | View. |
+| `max_deposit_per_stream` | Anyone | View. |
+| `token_cap` | Anyone | View. |
 | `min_duration` | Anyone | View. |
+| `max_memo_len` | Anyone | View. |
 | `registry` | Anyone | View. |
 | `payout_address` | Anyone | View. |
 | `upgrade_delay` | Anyone | View. |
@@ -130,7 +151,13 @@ for what works while the vault is paused, and the
 | `remove_ngo` | Admin | Unverified entries only. |
 | `set_verify_period` | Admin | |
 | `renew_ngo` | Admin | |
+| `pause_registrations` | Admin | Prevents `register` from accepting new applications. |
+| `resume_registrations` | Admin | Re-opens `register` after a pause. |
 | `upgrade` | Admin | |
+| `set_upgrade_delay` | Admin | |
+| `propose_upgrade` | Admin | |
+| `execute_upgrade` | Admin | After `upgrade_delay` has passed. |
+| `cancel_upgrade` | Admin | |
 | `approve_ngo` | Approver | The `approver` argument signs. |
 | `batch_approve` | Approver | The `approver` argument signs. |
 | `reject_ngo` | Approver | The `approver` argument signs. Unverified entries only. |
@@ -139,19 +166,34 @@ for what works while the vault is paused, and the
 | `unregister` | NGO | The `owner` argument signs. Unverified entries only. |
 | `update_name` | NGO | The `owner` argument signs. Unverified entries only. |
 | `set_metadata_uri` | NGO | The `owner` argument signs. |
-| `touch_ngo` | Anyone | TTL bump only. |
+| `set_categories` | NGO | The `owner` argument signs. Unverified entries only. |
+| `propose_owner_transfer` | NGO | The `current_owner` argument signs. Step 1 of an owner transfer. |
+| `cancel_owner_transfer` | NGO | The `owner` argument signs. |
+| `accept_owner_transfer` | Pending NGO owner | The `new_owner` argument signs. Step 2 of an owner transfer. |
+| `set_country_code` | NGO | The `owner` argument signs. |
+| `bump_ngo_ttl` | Anyone | TTL bump only. |
 | `admin` | Anyone | View. |
 | `pending_admin` | Anyone | View. |
 | `total_ngos` | Anyone | View. |
 | `is_approver` | Anyone | View. |
 | `list_approvers` | Anyone | View. |
+| `approver_count` | Anyone | View. |
 | `list_ngos` | Anyone | View. |
 | `list_ngos_page` | Anyone | View. |
 | `metadata_uri` | Anyone | View. |
+| `owner_by_name` | Anyone | View. |
+| `is_name_available` | Anyone | View. Reports whether `name` is valid and unused after `register` normalization. |
+| `categories` | Anyone | View. |
 | `get_ngo` | Anyone | View. |
+| `pending_owner` | Anyone | View. |
 | `is_verified` | Anyone | View. |
 | `ngo_count` | Anyone | View. |
+| `max_name_len` | Anyone | View. Returns the maximum NGO name length in bytes. |
 | `verified_count` | Anyone | View. |
 | `verify_period` | Anyone | View. |
+| `registrations_paused` | Anyone | View. |
+| `verification_status` | Anyone | View. |
+| `upgrade_delay` | Anyone | View. |
+| `pending_upgrade` | Anyone | View. |
 
 <!-- roles:ngo-registry:end -->

@@ -20,13 +20,17 @@ layout stable. Event type names include `RegisterEvent`, `RenamedEvent`,
 `PausedEvent`, `UnpausedEvent`, `RenouncedAdminEvent`, `TreasurySetEvent`, `TreasuryClearedEvent`,
 `FeeBpsSetEvent`, `TokenFeeBpsSetEvent`, `TokenFeeBpsClearedEvent`,
 `MinDepositSetEvent`, `CancelGraceLedgersSetEvent`, `RegistrySetEvent`,
-`PayoutAddressSetEvent`, `MaxStreamsPerDonorSetEvent`, `MaxRateSetEvent`,
-`MaxRateClearedEvent`, `InitializedEvent`,
-`UpgradedEvent`, `UpgradeProposedEvent`, `UpgradeCancelledEvent`,
-`UpgradeDelaySetEvent`, `ApproverAddedEvent`, `ApproverRemovedEvent`,
-`MetadataUriSetEvent`, `RenewedEvent`, `VerifyPeriodSetEvent`, `CreatedEvent`,
-`WithdrawnEvent`, `DrainedEvent`, `CancelledStreamEvent`, `RescuedStreamEvent`,
-`ToppedUpEvent`, `RateModifiedEvent`, `TransferStreamEvent`,
+`RegistryClearedEvent`, `PayoutAddressSetEvent`, `MaxStreamsPerDonorSetEvent`,
+`MaxRateSetEvent`, `MaxRateClearedEvent`, `MaxDepositPerStreamSetEvent`,
+`MaxDepositPerStreamClearedEvent`, `InitializedEvent`,
+`UpgradedEvent`, `ConfigSnapshotEvent`, `UpgradeProposedEvent`,
+`UpgradeCancelledEvent`, `UpgradeDelaySetEvent`, `ApproverAddedEvent`,
+`ApproverRemovedEvent`,
+`MetadataUriSetEvent`, `RenewedEvent`, `VerifyPeriodSetEvent`, `RegistrationsPausedEvent`,
+`RegistrationsResumedEvent`, `CreatedEvent`,
+`WithdrawnEvent`, `DrainedEvent`, `MemoSetEvent`, `CancelledStreamEvent`,
+`RescuedStreamEvent`, `ToppedUpEvent`, `BalanceReducedEvent`,
+`RateModifiedEvent`, `TransferStreamEvent`,
 `PausedStreamEvent`, `ResumedStreamEvent`, and `SurplusSweptEvent`.
 
 `Address`, `i128`, `u64`, `u32`, `bool`, and `String` are the standard
@@ -61,6 +65,25 @@ transfer.
 | | |
 |---|---|
 | Topics | `("canceladm",)` |
+| Data | `()` (no payload) |
+
+### `regrpause`
+
+Emitted by `pause_registrations` when the admin closes the registry to new
+applications.
+
+| | |
+|---|---|
+| Topics | `("regrpause",)` |
+| Data | `()` (no payload) |
+
+### `regresume`
+
+Emitted by `resume_registrations` when the admin re-opens the registry.
+
+| | |
+|---|---|
+| Topics | `("regresume",)` |
 | Data | `()` (no payload) |
 
 ### `register`
@@ -246,6 +269,52 @@ point on, and does not alter entries already approved.
 |---|---|
 | Topics | `("verperiod",)` |
 | Data | `verify_period: u64` |
+
+### `ownprop`
+
+Emitted when an NGO owner proposes transferring ownership of their NGO to a new address.
+
+| | |
+|---|---|
+| Topics | `("ownprop", current_owner: Address)` |
+| Data | `new_owner: Address` |
+
+### `ownaccpt`
+
+Emitted when the proposed new owner accepts an NGO ownership transfer.
+
+| | |
+|---|---|
+| Topics | `("ownaccpt", old_owner: Address)` |
+| Data | `new_owner: Address` |
+
+### `owncancel`
+
+Emitted when the current NGO owner cancels a pending ownership transfer proposal.
+
+| | |
+|---|---|
+| Topics | `("owncancel", owner: Address)` |
+| Data | `()` (no payload) |
+
+### `catset`
+
+Emitted when an NGO sets or updates its category bitmask. Each set bit corresponds to a `CATEGORY_*` constant; `0` means no categories assigned.
+
+| | |
+|---|---|
+| Topics | `("catset", owner: Address)` |
+| Data | `categories: u32` |
+
+### `cntrycode`
+
+Emitted by `set_country_code` when a registered NGO sets or clears its ISO
+3166-1 alpha-2 country code.
+
+| | |
+|---|---|
+| Topics | `("cntrycode", owner: Address)` |
+| Data | `country_code: Option<String>` |
 
 ## `donation-vault`
 
@@ -449,6 +518,32 @@ Emitted by `clear_max_rate` when an admin removes the per-second rate ceiling.
 After this event, `create_stream` and `modify_rate` accept any positive rate
 again, the same as if `set_max_rate` had never been called.
 
+### `maxdep`
+
+Emitted by `set_max_deposit_per_stream` when an admin sets the largest balance
+one stream may hold after a deposit or top-up.
+
+| | |
+|---|---|
+| Topics | `("maxdep",)` |
+| Data | `max_deposit: i128` |
+
+A deposit or top-up that would push a stream's balance above this value fails
+with `DepositTooHigh`; the cap is absent until the admin sets one.
+
+### `maxdepclr`
+
+Emitted by `clear_max_deposit_per_stream` when an admin removes the per-stream
+deposit ceiling.
+
+| | |
+|---|---|
+| Topics | `("maxdepclr",)` |
+| Data | `()` (no payload) |
+
+After this event, deposits and top-ups are only bounded by the other configured
+limits and the token balance.
+
 ### `mindur`
 
 Emitted by `set_min_duration` when an admin changes the shortest stream
@@ -473,7 +568,11 @@ contract.
 | | |
 |---|---|
 | Topics | `("regset",)` |
-| Data | `registry: Address` (the new registry address) |
+| Data | `(registry: Address, previous_registry: Option<Address>)` |
+
+The previous registry is `None` (XDR void) when no registry was configured,
+including after a clear. Historical `regset` events contain a single address.
+Indexers reading both versions can distinguish them by the payload shape.
 
 Once set, `create_stream` verifies the NGO against this registry. To clear the
 registry pointer back to `None`, the admin calls `clear_registry` (emitting `regclr`).
@@ -523,6 +622,26 @@ configured `upgrade_delay` of zero). With a non-zero delay it returns
 `Error::UpgradeTimelockEnabled`, and the code change happens through
 `execute_upgrade` instead (#343).
 
+### `config_snapshot`
+
+Emitted by `execute_upgrade` just before its `upgrade` event, carrying the
+full configuration in force as the upgraded code takes over. Settings newly
+introduced by an upgrade take their defaults silently; this event gives an
+indexer a known starting point for the new contract version instead of
+leaving it to infer when a value changed (#443).
+
+| | |
+|---|---|
+| Topics | `("config_snapshot",)` |
+| Data | `config: Config` (the same struct returned by `get_config`) |
+
+The payload includes `paused`, `treasury`, `fee_bps`, `min_deposit`,
+`max_streams_per_donor`, `max_rate`, `min_duration`, `registry`,
+`cancel_grace_ledgers`, `total_donated`, `total_withdrawn`,
+`total_fees_collected`, `pending_admin`, `renounced`, and
+`max_deposit_per_stream`. It is published only by `execute_upgrade`; the
+immediate `upgrade` entry point does not emit one.
+
 ### `uppropose`
 
 Emitted by `propose_upgrade` when an admin records the Wasm hash to upgrade to
@@ -562,19 +681,21 @@ timelock lasts.
 
 ### `sweep`
 
-Emitted by `sweep_surplus` when an admin moves tokens that were sent to the
-vault by mistake to the treasury.
+Emitted by `sweep_surplus` and `sweep_surplus_to` when an admin moves tokens
+that were sent to the vault by mistake to an explicit destination.
 
 | | |
 |---|---|
 | Topics | `("sweep", token: Address)` |
-| Data | `(amount: i128, treasury: Address)` |
+| Data | `(amount: i128, destination: Address)` |
 
 `amount` never exceeds the surplus above the token's committed balance (the sum
 of stream balances the vault holds), so a sweep can never touch funds belonging
-to streams. `treasury` is the payout address the surplus went to. An indexer can
-reconstruct the recoverable surplus at any time as the vault's token balance
-minus `committed_balance(token)` (#346).
+to streams. `destination` is the address the surplus went to: the configured
+treasury for `sweep_surplus`, or the caller-supplied address for
+`sweep_surplus_to` (#439). An indexer can reconstruct the recoverable surplus
+at any time as the vault's token balance minus `committed_balance(token)`
+(#346).
 
 ### `rescue`
 
@@ -602,6 +723,20 @@ much of it accrues to the NGO per second (see [`math::accrued`](../contracts/don
 `memo` is the donor's optional free-form tag, e.g. a campaign id, capped at
 `MAX_MEMO_BYTES` (32) bytes and empty when none was supplied (#341). It is a
 short label only — never truncate or reinterpret it.
+
+### `memoset`
+
+Emitted by `set_memo` when a donor replaces a stream's memo (#441).
+
+| | |
+|---|---|
+| Topics | `("memoset", stream_id: u64)` |
+| Data | `(old_memo: Bytes, new_memo: Bytes)` |
+
+Both values are carried so an indexer can update its copy without having
+retained the previous memo. `new_memo` is empty when the donor cleared the
+tag, and never exceeds `MAX_MEMO_BYTES` (32) bytes; a longer one is rejected
+with `MemoTooLong` and nothing is written.
 
 ### `withdraw`
 
@@ -650,6 +785,9 @@ a drain.
 ### `cancel`
 
 Emitted by `cancel_stream` when a donor stops a stream for good.
+`cancel_streams` emits one of these per stream it cancels, with the same
+topics and data, so an indexer handles single and batch cancellations
+identically.
 
 | | |
 |---|---|
@@ -674,6 +812,20 @@ Emitted by `top_up` when a donor adds more funds to an existing stream.
 top-up is settled to the NGO first (as its own implicit payout, without emitting a
 separate `withdraw` event) before the deposit is added; `settled` reports that gross
 settled amount.
+
+### `reduce`
+
+Emitted by `reduce_balance` when a donor returns unspent balance without
+cancelling the stream.
+
+| | |
+|---|---|
+| Topics | `("reduce", stream_id: u64)` |
+| Data | `(amount: i128, remaining_balance: i128)` |
+
+Accrual is settled to the NGO before the reduction is applied. `amount` is the
+balance returned to the donor, and `remaining_balance` is what stays in the
+stream afterward.
 
 ### `ratemod`
 
@@ -705,3 +857,57 @@ part of the call (subject to the same protocol-fee split as `withdraw`),
 without emitting a separate `withdraw` event; `settled` reports that gross
 amount settled to `old_ngo`. After this event, future accrual goes to the
 `new_ngo` in `data`. The donor and the stream's balance and rate are unchanged.
+
+### `strmpause`
+
+Emitted by `pause_stream` when a donor pauses a stream. Any accrued amount is
+settled first; the event reports that gross amount without emitting a separate
+`withdraw` event.
+
+| | |
+|---|---|
+| Topics | `("strmpause", stream_id: u64)` |
+| Data | `settled: i128` |
+
+If settling empties the stream, a `drained` event is emitted before
+`strmpause`, and the stream remains `Drained` rather than becoming `Paused`.
+
+### `strmresume`
+
+Emitted by `resume_stream` when a donor resumes a paused stream. Accrual starts
+again from the resume time; time spent paused does not accrue.
+
+| | |
+|---|---|
+| Topics | `("strmresume", stream_id: u64)` |
+| Data | `()` (no payload) |
+
+### `maxdep`
+
+Emitted by `set_max_deposit` when the admin configures the maximum deposit per
+stream.
+
+| | |
+|---|---|
+| Topics | `("maxdep",)` |
+| Data | `max_deposit: i128` |
+
+### `maxdepclr`
+
+Emitted by `clear_max_deposit` when the admin clears the maximum deposit per
+stream limit.
+
+| | |
+|---|---|
+| Topics | `("maxdepclr",)` |
+| Data | `()` (no payload) |
+
+### `reduce`
+
+Emitted by `reduce_balance` when a donor reduces a stream's unspent balance
+without closing the stream.
+
+| | |
+|---|---|
+| Topics | `("reduce", stream_id: u64)` |
+| Data | `(amount: i128, remaining_balance: i128)` |
