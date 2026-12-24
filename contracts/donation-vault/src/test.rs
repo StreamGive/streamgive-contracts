@@ -2526,6 +2526,23 @@ fn donor_totals_tracks_streams_and_tokens_through_settlement_and_refunds() {
 }
 
 #[test]
+fn donor_totals_committed_drops_by_the_reduced_amount() {
+    let s = setup();
+    s.token_admin.mint(&s.donor, &1_000);
+    let stream_id = s
+        .client
+        .create_stream(&s.donor, &s.ngo, &s.token.address, &1_000, &10);
+    let before = s.client.donor_totals(&s.donor, &s.token.address);
+    assert_eq!(before.committed, 1_000);
+
+    s.client.reduce_balance(&stream_id, &300);
+
+    let after = s.client.donor_totals(&s.donor, &s.token.address);
+    assert_eq!(after.committed, before.committed - 300);
+    assert_eq!(after.withdrawn, before.withdrawn);
+}
+
+#[test]
 fn donor_totals_reads_legacy_streams_and_indexes_them_on_next_write() {
     let s = setup();
     let token = &s.token.address;
@@ -4255,6 +4272,28 @@ fn memo_33_bytes_is_rejected_with_memo_too_long() {
     );
     // No tokens left the donor's account.
     assert_eq!(s.token.balance(&s.donor), balance_before);
+}
+
+#[test]
+fn set_memo_enforces_exactly_max_memo_len() {
+    let s = setup();
+    s.token_admin.mint(&s.donor, &1_000);
+    let stream_id = s
+        .client
+        .create_stream(&s.donor, &s.ngo, &s.token.address, &1_000, &10);
+    let max = s.client.max_memo_len() as usize;
+    assert_eq!(max, MAX_MEMO_BYTES as usize);
+
+    let exact = Bytes::from_slice(&s.env, &[b'a'; MAX_MEMO_BYTES as usize]);
+    s.client.set_memo(&stream_id, &exact);
+    assert_eq!(s.client.get_stream(&stream_id).memo, exact);
+
+    let one_over = Bytes::from_slice(&s.env, &[b'b'; MAX_MEMO_BYTES as usize + 1]);
+    assert_eq!(
+        s.client.try_set_memo(&stream_id, &one_over),
+        Err(Ok(Error::MemoTooLong))
+    );
+    assert_eq!(s.client.get_stream(&stream_id).memo, exact);
 }
 
 // =============================================================================
@@ -6519,6 +6558,38 @@ fn sweep_surplus_to_rejects_the_vault_as_destination() {
         .try_sweep_surplus_to(&s.token.address, &100, &s.client.address);
     assert_eq!(result, Err(Ok(Error::InvalidSweepDestination)));
     assert_eq!(s.token.balance(&s.client.address), 100);
+}
+
+#[test]
+fn sweep_surplus_rejects_a_treasury_set_to_the_vault() {
+    let s = setup();
+    s.token_admin.mint(&s.donor, &100);
+    s.token.transfer(&s.donor, &s.client.address, &100);
+
+    // `set_treasury` refuses the vault, so write the legacy value directly.
+    s.env.as_contract(&s.client.address, || {
+        s.env
+            .storage()
+            .instance()
+            .set(&DataKey::Treasury, &s.client.address);
+    });
+
+    let result = s.client.try_sweep_surplus(&s.token.address, &100);
+    assert_eq!(result, Err(Ok(Error::InvalidSweepDestination)));
+    assert_eq!(s.token.balance(&s.client.address), 100);
+}
+
+#[test]
+fn sweep_surplus_accepts_a_normal_treasury() {
+    let s = setup();
+    let treasury = Address::generate(&s.env);
+    s.client.set_treasury(&treasury);
+    s.token_admin.mint(&s.donor, &100);
+    s.token.transfer(&s.donor, &s.client.address, &100);
+
+    s.client.sweep_surplus(&s.token.address, &100);
+    assert_eq!(s.token.balance(&treasury), 100);
+    assert_eq!(s.token.balance(&s.client.address), 0);
 }
 
 #[test]
@@ -9764,6 +9835,20 @@ fn withdraw_is_rejected_while_paused_and_pays_nothing() {
     );
     assert_eq!(s.token.balance(&s.ngo), 100);
     assert_eq!(s.client.get_stream(&stream_id).balance, 900);
+}
+
+#[test]
+fn reduce_balance_on_a_paused_stream_returns_stream_paused() {
+    let s = setup();
+    let stream_id = paused_test_stream(&s);
+    s.client.pause_stream(&stream_id);
+
+    assert_eq!(
+        s.client.try_reduce_balance(&stream_id, &100),
+        Err(Ok(Error::StreamPaused))
+    );
+    assert_eq!(s.client.get_stream(&stream_id).balance, 1_000);
+    assert_eq!(s.token.balance(&s.donor), 0);
 }
 
 #[test]
