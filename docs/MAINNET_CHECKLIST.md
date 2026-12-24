@@ -107,7 +107,7 @@ cancel and emergency rescue paths. The registry has no pause switch.
 | [ ] | Monitoring owner | Alert on pause/unpause, admin transfer, upgrade, fee, treasury, registry, and minimum-deposit changes. | Alert rules with contract event coverage. |
 | [ ] | Monitoring owner | Monitor stream creation/cancellation, withdrawals, fees, and vault balance versus committed stream balances. | Dashboard and reconciliation job. |
 | [ ] | Monitoring owner | Monitor NGO registration, verification, revocation, and approver changes. | Registry dashboard and alert rules. |
-| [ ] | Monitoring owner | Monitor archive/TTL risk and run scheduled `extend_stream` / `touch_ngo` operations for critical entries. | Keeper schedule and failure alerts. |
+| [ ] | Monitoring owner | Monitor archive/TTL risk and run scheduled `bump_stream_ttl` / `bump_ngo_ttl` operations for critical entries. | Keeper schedule and failure alerts. |
 | [ ] | Operations lead | Define paging severity, on-call ownership, and response targets for admin changes, paused state, and accounting mismatch. | On-call rota and escalation policy. |
 | [ ] | Operations lead | Establish log and alert retention, plus protected access to signing and incident records. | Retention and access-control evidence. |
 

@@ -4,13 +4,22 @@ version = "0.1.0"
 edition = "2021"
 publish = false
 
+[lints]
+workspace = true
+
 [lib]
 crate-type = ["cdylib", "rlib"]
 
-[dependencies]
-soroban-sdk = "27.0.6"
+[[example]]
+name = "donation_walkthrough"
+path = "../../examples/donation_walkthrough.rs"
+test = true
 
+[dependencies]
+soroban-sdk = { workspace = true }
+streamgive-types = { path = "../streamgive-types" }
+common = { workspace = true }
 [dev-dependencies]
-soroban-sdk = { version = "27.0.6", features = ["testutils"] }
+soroban-sdk = { workspace = true, features = ["testutils"] }
 proptest = "1.11.0"
 ngo-registry = { path = "../ngo-registry" }

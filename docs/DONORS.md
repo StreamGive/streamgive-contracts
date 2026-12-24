@@ -314,6 +314,8 @@ transaction, these are the entry points behind each action:
 | `transfer_stream` | Pays the old NGO, then redirects future build-up to a new NGO. |
 | `cancel_stream` | Pays the NGO what has built up, refunds the rest to you, and closes the stream. Returns the refund. |
 | `get_stream`, `streams_by_donor` | Read a stream, or list ones belonging to a donor. |
+| `remaining_stream_slots` | Reports how many more streams you can create under the current per-donor cap (never below zero). |
+| `batch_limits` | Reports the batch and page caps clients must respect. |
 | `pending_accrual`, `pending_refund`, `depletion_time` | Views of built-up money, the refund a cancel would return now, and the estimated finish time. |
 
 If you are unsure what a transaction will do, stop before signing and ask

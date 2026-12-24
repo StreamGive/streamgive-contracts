@@ -1,262 +1,23 @@
 // SPDX-License-Identifier: Apache-2.0
+//! Donation vault contract for the StreamGive protocol.
+//!
+//! Accepts token deposits from donors and releases them to NGOs as a
+//! continuous per-second stream. Supports stream creation, withdrawal,
+//! cancellation, top-up, rate modification, transfer, and an admin-gated
+//! emergency rescue path.
 #![no_std]
+#![allow(missing_docs)]
+use common::{
+    INSTANCE_BUMP_AMOUNT, INSTANCE_LIFETIME_THRESHOLD, PERSISTENT_BUMP_AMOUNT,
+    PERSISTENT_LIFETIME_THRESHOLD,
+};
 use soroban_sdk::{
-    contract, contracterror, contractevent, contractimpl, contracttype, symbol_short, token,
+    contract, contractclient, contracterror, contractimpl, contracttype, symbol_short, token,
     Address, Bytes, BytesN, Env, IntoVal, Map, String, Vec,
 };
 
-#[contractevent(topics = ["propadmin"], data_format = "single-value")]
-pub struct ProposedAdminEvent {
-    pub admin: Address,
-}
-
-#[contractevent(topics = ["acptadmin"], data_format = "single-value")]
-pub struct AcceptedAdminEvent {
-    pub admin: Address,
-}
-
-#[contractevent(topics = ["canceladm"], data_format = "single-value")]
-pub struct CancelledAdminEvent {
-    pub data: (),
-}
-
-#[contractevent(topics = ["renounce"], data_format = "single-value")]
-pub struct RenouncedAdminEvent {
-    pub data: (),
-}
-
-#[contractevent(topics = ["pause"], data_format = "single-value")]
-pub struct PausedEvent {
-    pub data: (),
-}
-
-#[contractevent(topics = ["unpause"], data_format = "single-value")]
-pub struct UnpausedEvent {
-    pub data: (),
-}
-
-#[contractevent(topics = ["created"], data_format = "vec")]
-pub struct CreatedEvent {
-    #[topic]
-    pub stream_id: u64,
-    pub donor: Address,
-    pub ngo: Address,
-    pub token: Address,
-    pub deposit: i128,
-    pub rate: i128,
-    /// The donor's optional tag for this stream (issue #341), empty when none
-    /// was supplied.
-    pub memo: Bytes,
-}
-
-#[contractevent(topics = ["withdraw"], data_format = "vec")]
-pub struct WithdrawnEvent {
-    #[topic]
-    pub stream_id: u64,
-    pub accrued: i128,
-    pub fee: i128,
-    pub net: i128,
-    /// Where the net payout was actually sent: the NGO's configured payout
-    /// address if one is set, otherwise the NGO owner address itself.
-    pub payout: Address,
-}
-
-/// Emitted once when a stream's balance reaches zero and its status becomes
-/// `Drained` (issue #344). Carries the stream id and the cumulative amount
-/// paid to the NGO over the stream's life, so an indexer can mark the stream
-/// finished without recomputing the transition from `withdraw` events.
-#[contractevent(topics = ["drained"], data_format = "vec")]
-pub struct DrainedEvent {
-    #[topic]
-    pub stream_id: u64,
-    /// The stream's `withdrawn` total at the moment it emptied.
-    pub total_paid: i128,
-}
-
-#[contractevent(topics = ["cancel"], data_format = "vec")]
-pub struct CancelledStreamEvent {
-    #[topic]
-    pub stream_id: u64,
-    pub accrued: i128,
-    pub refund: i128,
-}
-
-#[contractevent(topics = ["decline"], data_format = "vec")]
-pub struct DeclinedStreamEvent {
-    #[topic]
-    pub stream_id: u64,
-    pub accrued: i128,
-    pub refund: i128,
-}
-
-#[contractevent(topics = ["topup"], data_format = "vec")]
-pub struct ToppedUpEvent {
-    #[topic]
-    pub stream_id: u64,
-    pub amount: i128,
-    pub settled: i128,
-}
-
-#[contractevent(topics = ["ratemod"], data_format = "vec")]
-pub struct RateModifiedEvent {
-    #[topic]
-    pub stream_id: u64,
-    pub old_rate: i128,
-    pub new_rate: i128,
-    pub settled: i128,
-}
-
-#[contractevent(topics = ["transfer"], data_format = "vec")]
-pub struct TransferStreamEvent {
-    #[topic]
-    pub stream_id: u64,
-    pub old_ngo: Address,
-    pub new_ngo: Address,
-    pub settled: i128,
-}
-
-#[contractevent(topics = ["strmpause"], data_format = "vec")]
-pub struct PausedStreamEvent {
-    #[topic]
-    pub stream_id: u64,
-    pub settled: i128,
-}
-
-#[contractevent(topics = ["strmresume"], data_format = "vec")]
-pub struct ResumedStreamEvent {
-    #[topic]
-    pub stream_id: u64,
-}
-
-#[contractevent(topics = ["treasset"], data_format = "single-value")]
-pub struct TreasurySetEvent {
-    pub treasury: Address,
-}
-
-#[contractevent(topics = ["feeset"], data_format = "single-value")]
-pub struct FeeBpsSetEvent {
-    pub fee_bps: u32,
-}
-
-#[contractevent(topics = ["tokfeeset"], data_format = "single-value")]
-pub struct TokenFeeBpsSetEvent {
-    #[topic]
-    pub token: Address,
-    pub fee_bps: u32,
-}
-
-#[contractevent(topics = ["tokfeeclr"], data_format = "single-value")]
-pub struct TokenFeeBpsClearedEvent {
-    #[topic]
-    pub token: Address,
-    pub data: (),
-}
-
-#[contractevent(topics = ["maxstrm"], data_format = "single-value")]
-pub struct MaxStreamsPerDonorSetEvent {
-    pub limit: u64,
-}
-
-#[contractevent(topics = ["maxrate"], data_format = "single-value")]
-pub struct MaxRateSetEvent {
-    pub max_rate: i128,
-}
-
-#[contractevent(topics = ["maxrtclr"], data_format = "single-value")]
-pub struct MaxRateClearedEvent {
-    pub data: (),
-}
-
-#[contractevent(topics = ["mindur"], data_format = "single-value")]
-pub struct MinDurationSetEvent {
-    pub min_duration: u64,
-}
-
-#[contractevent(topics = ["rescue"], data_format = "single-value")]
-pub struct RescuedStreamEvent {
-    #[topic]
-    pub stream_id: u64,
-    pub refund: i128,
-}
-
-#[contractevent(topics = ["treclr"], data_format = "single-value")]
-pub struct TreasuryClearedEvent {
-    pub data: (),
-}
-
-#[contractevent(topics = ["mindep"], data_format = "single-value")]
-pub struct MinDepositSetEvent {
-    pub min_deposit: i128,
-}
-
-#[contractevent(topics = ["grceset"], data_format = "single-value")]
-pub struct CancelGraceLedgersSetEvent {
-    pub grace_ledgers: u32,
-}
-
-#[contractevent(topics = ["regset"], data_format = "single-value")]
-pub struct RegistrySetEvent {
-    pub registry: Address,
-}
-
-#[contractevent(topics = ["regclr"], data_format = "single-value")]
-pub struct RegistryClearedEvent {
-    pub data: (),
-}
-
-#[contractevent(topics = ["payoutset"], data_format = "single-value")]
-pub struct PayoutAddressSetEvent {
-    #[topic]
-    pub ngo: Address,
-    pub payout: Address,
-}
-
-#[contractevent(topics = ["init"], data_format = "single-value")]
-pub struct InitializedEvent {
-    pub admin: Address,
-}
-
-#[contractevent(topics = ["upgrade"], data_format = "single-value")]
-pub struct UpgradedEvent {
-    pub new_wasm_hash: BytesN<32>,
-}
-
-/// Emitted by `execute_upgrade` with the full configuration in force as the
-/// upgraded code takes over (issue #443). New code may introduce settings that
-/// take their defaults silently; this gives indexers an explicit baseline
-/// for the new contract version instead of leaving them to infer it.
-#[contractevent(topics = ["config_snapshot"], data_format = "single-value")]
-pub struct ConfigSnapshotEvent {
-    pub config: Config,
-}
-
-#[contractevent(topics = ["uppropose"], data_format = "single-value")]
-pub struct UpgradeProposedEvent {
-    #[topic]
-    pub new_wasm_hash: BytesN<32>,
-    pub executable_at: u64,
-}
-
-#[contractevent(topics = ["upcancel"], data_format = "single-value")]
-pub struct UpgradeCancelledEvent {
-    pub new_wasm_hash: BytesN<32>,
-}
-
-#[contractevent(topics = ["updelay"], data_format = "single-value")]
-pub struct UpgradeDelaySetEvent {
-    pub delay: u64,
-}
-
-/// Emitted by `sweep_surplus` when the admin moves tokens that were sent to
-/// the vault by mistake (above the committed balance for that token) to the
-/// treasury. See issue #346.
-#[contractevent(topics = ["sweep"], data_format = "vec")]
-pub struct SurplusSweptEvent {
-    #[topic]
-    pub token: Address,
-    pub amount: i128,
-    pub treasury: Address,
-}
+pub mod events;
+pub use events::*;
 
 /// A contract upgrade recorded by `propose_upgrade`, awaiting the timelock
 /// before `execute_upgrade` may carry it out. See issue #343.
@@ -271,17 +32,39 @@ pub struct PendingUpgrade {
 
 mod math;
 
-/// Mirrors ngo-registry's `Ngo` record for cross-contract calls. Declared
-/// locally rather than imported from the `ngo-registry` crate: depending on
-/// its source directly would pull that crate's own `#[contractimpl]` exports
-/// into this contract's Wasm link unit, colliding with this contract's
-/// identically-named entry points (`admin`, `init`, `upgrade`, ...).
+/// Mirrors ngo-registry's `Ngo` record for cross-contract calls.
+/// Declared locally to avoid pulling the registry's contract exports
+/// into this contract's Wasm link unit.
 #[contracttype]
 #[derive(Clone, Debug)]
 pub struct NgoRecord {
+    /// The address that registered and owns this NGO entry.
     pub owner: Address,
+    /// The display name of the NGO.
     pub name: String,
+    /// Whether the NGO has been verified in the registry.
     pub verified: bool,
+    /// Optional link to the NGO's off-chain metadata.
+    pub metadata_uri: Option<String>,
+    /// Ledger timestamp after which the verification lapses, if any.
+    pub verified_until: Option<u64>,
+    /// Bit set of the NGO's category tags.
+    pub categories: u32,
+    /// The address an ownership transfer has been offered to, if any.
+    pub pending_owner: Option<Address>,
+    /// ISO 3166-1 alpha-2 country code, if set.
+    pub country_code: Option<String>,
+}
+
+/// Thin cross-contract interface onto the configured ngo-registry contract.
+/// `set_registry` probes `ngo_count` through the generated client, while
+/// `get_ngo` is invoked manually by `require_verified_ngo` to keep the vault
+/// Wasm small. See `NgoRecord` for why the registry crate is not imported.
+#[contractclient(name = "NgoRegistryClient")]
+#[allow(dead_code)]
+trait NgoRegistryInterface {
+    fn get_ngo(env: Env, owner: Address) -> NgoRecord;
+    fn ngo_count(env: Env) -> u64;
 }
 
 /// A single donor -> NGO streaming donation.
@@ -291,33 +74,92 @@ pub struct NgoRecord {
 /// by `create_stream`, and never changes; `last_update` moves forward on
 /// every checkpoint (withdraw, cancel, top-up, or rate change).
 #[contracttype]
-// Debug and PartialEq let tests assert_eq! on a try_* call’s full
+// Debug and PartialEq let tests assert_eq! on a try_* callΓÇÖs full
 // Result<Result<Stream, _>, _> rather than unwrapping it by hand first,
 // and compare a whole stream at once instead of field by field.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Stream {
+    /// The address that opened this stream and may cancel or top it up.
     pub donor: Address,
+    /// The address receiving the accruing payout.
     pub ngo: Address,
+    /// The token being streamed.
     pub token: Address,
+    /// Accrual amount per second, in token units.
     pub rate: i128,
+    /// Undrawn amount remaining in the vault for this stream.
     pub balance: i128,
+    /// Cumulative gross amount paid out from this stream so far.
     pub withdrawn: i128,
+    /// Ledger timestamp at which this stream was created.
     pub created_at: u64,
     /// When this stream begins paying out. Equal to `created_at` for a plain
     /// `create_stream`; later than it for `create_stream_with_start`. No time
     /// before this timestamp accrues, so a cliff stream stays idle until it
     /// arrives. See issue #337.
     pub start: u64,
+    /// Ledger timestamp of the last checkpoint for this stream.
     pub last_update: u64,
     /// Optional free-form tag chosen by the donor at creation, e.g. a campaign
     /// id, capped at `MAX_MEMO_BYTES` bytes. Empty means no memo was set.
     /// See issue #341.
     pub memo: Bytes,
-    /// Explicit lifecycle state, including how a stream permanently ended.
+    /// Explicit lifecycle state. Set to Active at creation, Cancelled on
+    /// cancel_stream, and Drained when withdraw brings balance to zero.
     pub status: StreamStatus,
-    /// Set when a stream is permanently closed by cancellation, rescue or
-    /// decline. A drained stream keeps this false and can be topped up.
-    pub cancelled: bool,
+}
+
+impl Stream {
+    /// Returns whether this stream has been permanently closed by the donor
+    /// (cancelled), the admin (rescued) or the NGO (declined).
+    ///
+    /// The closed state is stored only in [`Stream::status`], so this helper
+    /// cannot disagree with it.
+    pub fn is_cancelled(&self) -> bool {
+        matches!(
+            self.status,
+            StreamStatus::Cancelled | StreamStatus::Declined
+        )
+    }
+}
+
+/// The 12-field stream layout written under `DataKey::Stream` before the
+/// redundant `cancelled` flag was removed. Kept only so reads can lazily
+/// migrate existing entries to the current [`Stream`] layout under
+/// `DataKey::StreamV2`.
+#[contracttype]
+#[derive(Clone, Debug, PartialEq)]
+struct LegacyStream {
+    donor: Address,
+    ngo: Address,
+    token: Address,
+    rate: i128,
+    balance: i128,
+    withdrawn: i128,
+    created_at: u64,
+    start: u64,
+    last_update: u64,
+    memo: Bytes,
+    status: StreamStatus,
+    cancelled: bool,
+}
+
+impl From<LegacyStream> for Stream {
+    fn from(legacy: LegacyStream) -> Self {
+        Self {
+            donor: legacy.donor,
+            ngo: legacy.ngo,
+            token: legacy.token,
+            rate: legacy.rate,
+            balance: legacy.balance,
+            withdrawn: legacy.withdrawn,
+            created_at: legacy.created_at,
+            start: legacy.start,
+            last_update: legacy.last_update,
+            memo: legacy.memo,
+            status: legacy.status,
+        }
+    }
 }
 
 /// Explicit lifecycle state of a stream. Prior to this field a client had
@@ -340,14 +182,47 @@ pub enum StreamStatus {
     Declined,
 }
 
+/// Per-token totals across a donor's streams.
+#[contracttype]
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct DonorTotals {
+    /// Funds still held for the donor's streams, including unsettled accrual.
+    pub committed: i128,
+    /// Gross amount settled, including any protocol fee.
+    pub withdrawn: i128,
+}
+
+/// Combined live stream view returned by `stream_summary`, aggregating the
+/// stored `Stream`, current accrued amount, net payout after fees, fee cut,
+/// and projected depletion timestamp in a single call.
+#[contracttype]
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct StreamSummary {
+    /// Stored stream record.
+    pub stream: Stream,
+    /// Gross amount accrued at the current ledger timestamp (`0` when paused).
+    pub pending_accrual: i128,
+    /// Net amount the NGO would receive if `withdraw` were called right now.
+    pub pending_payout: i128,
+    /// Protocol fee portion of `pending_accrual`.
+    pub pending_fee: i128,
+    /// Projected ledger timestamp at which the stream runs dry, or `None`.
+    pub depletion_time: Option<u64>,
+}
+
 /// All admin configuration and global contract parameters returned by `get_config`.
 #[contracttype]
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Config {
+    /// Whether fund-moving operations are currently halted.
     pub paused: bool,
+    /// The address receiving protocol fees, if configured.
     pub treasury: Option<Address>,
+    /// The global protocol fee in basis points.
     pub fee_bps: u32,
+    /// The minimum deposit accepted by `create_stream` and `top_up`.
     pub min_deposit: i128,
+    /// The maximum number of streams a single donor may open.
     pub max_streams_per_donor: u64,
     /// The highest per-second `rate` accepted by `create_stream` and
     /// `modify_rate`, when an admin has configured one. `None` means no cap.
@@ -356,13 +231,23 @@ pub struct Config {
     /// new or re-rated stream. `0` means no minimum is enforced. See
     /// `set_min_duration` and issue #340.
     pub min_duration: u64,
+    /// The NGO registry contract used to verify recipients, if configured.
     pub registry: Option<Address>,
+    /// Extra ledgers cancelled stream records are retained for indexing.
     pub cancel_grace_ledgers: u32,
+    /// Lifetime total of all stream deposits and top-ups.
     pub total_donated: i128,
+    /// Lifetime gross total paid out to NGOs.
     pub total_withdrawn: i128,
+    /// Lifetime total protocol fees sent to the treasury.
     pub total_fees_collected: i128,
+    /// The address proposed for the next admin transfer, if any.
     pub pending_admin: Option<Address>,
+    /// Whether the admin has permanently renounced control.
     pub renounced: bool,
+    /// The largest deposit or top-up balance a single stream may hold, when
+    /// an admin has configured one. `None` means no ceiling is enforced.
+    pub max_deposit_per_stream: Option<i128>,
 }
 
 /// A page of results from `withdraw_all` (issue #342): the net payout for each
@@ -377,6 +262,55 @@ pub struct WithdrawAllPage {
     /// clamped to the NGO's stream count. Iteration is complete once it
     /// reaches that count (see `streams_by_ngo`).
     pub next: u32,
+}
+
+/// One page of an NGO's still-live streams, returned by
+/// `active_streams_by_ngo` (issue #440).
+#[contracttype]
+#[derive(Clone, Debug, PartialEq)]
+pub struct ActiveStreamsPage {
+    /// Live stream ids in creation order: `Active` and `Paused` streams.
+    /// `Cancelled` and `Drained` streams are omitted.
+    pub ids: Vec<u64>,
+    /// The `start` to pass on the next call. It points past the last stream
+    /// examined (or past the last id collected when `limit` filled the page
+    /// first). Iteration is complete once it stops advancing.
+    pub next: u32,
+}
+
+/// Batch and page caps enforced by the vault's batch entry points, returned
+/// by `batch_limits`.
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct BatchLimits {
+    /// Maximum number of stream ids accepted by `get_streams`.
+    pub max_batch_get_streams: u32,
+    /// Maximum number of streams settled in one `withdraw_batch` call.
+    pub max_batch_withdraw_streams: u32,
+    /// Maximum number of streams cancelled in one `cancel_streams` call.
+    pub max_batch_cancel_streams: u32,
+    /// Maximum number of stream ids returned by `streams_by_ngo` in one page.
+    pub max_streams_by_ngo: u32,
+}
+
+/// A read-only estimate of a new stream, returned by `preview_stream`.
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct StreamPreview {
+    /// Whole seconds `deposit` will take to stream at `rate`, rounded up so a
+    /// partial final second counts. `None` when `deposit` or `rate` is not
+    /// positive, or when the result does not fit in a `u64`.
+    pub duration: Option<u64>,
+    /// The fee in basis points that applies to `token`: its per-token
+    /// override if one is configured, otherwise the global fee. Matches
+    /// `token_fee_bps`.
+    pub fee_bps: u32,
+    /// The numeric code of the first error `create_stream` would return for
+    /// the checks that only depend on `token`, `deposit` and `rate`
+    /// (including the pause gate and configured limits), or `None` when those
+    /// checks pass. Donor-, NGO-, auth- and registry-specific checks are
+    /// outside the preview.
+    pub error: Option<u32>,
 }
 
 #[contracttype]
@@ -395,7 +329,10 @@ pub enum DataKey {
     AdminRenounced,
     /// The next stream identifier to allocate.
     NextStreamId,
-    /// A donation stream keyed by its numeric identifier.
+    /// Legacy 12-field donation stream keyed by its numeric identifier.
+    ///
+    /// Read only during lazy migration to [`DataKey::StreamV2`]; new writes
+    /// always use the current key.
     Stream(u64),
     /// Whether fund-moving operations are currently paused.
     Paused,
@@ -421,7 +358,7 @@ pub enum DataKey {
     MaxStreamsPerDonor,
     /// Count of streams a donor currently has open. Incremented on
     /// `create_stream`, never decremented (streams are cancelled, not
-    /// deleted) — so this is really a lifetime cap, not a live cap.
+    /// deleted) ΓÇö so this is really a lifetime cap, not a live cap.
     DonorStreamCount(Address),
     /// Minimum permitted stream deposit amount.
     MinDeposit,
@@ -451,19 +388,42 @@ pub enum DataKey {
     /// `modify_rate` accept. Absent (or zero) means no minimum. See
     /// `set_min_duration` and issue #340.
     MinDuration,
+    /// Indexed committed and gross withdrawn totals for a donor and token.
+    DonorTotals(Address, Address),
+    /// Present if every stream was created with donor totals indexing enabled.
+    DonorTotalsIndexedFromStart,
+    /// Optional maximum deposit (and post-top-up balance) per stream.
+    /// Absent means "no ceiling". See `set_max_deposit_per_stream`.
+    MaxDepositPerStream,
+    /// Optional maximum committed balance the vault may hold for a token.
+    /// Absent means "no cap". See `set_token_cap` and issue #437.
+    TokenCap(Address),
+    /// A current-layout donation stream keyed by its numeric identifier.
+    ///
+    /// Existing entries written under the legacy [`DataKey::Stream`] key are
+    /// lazily migrated here on first access.
+    StreamV2(u64),
 }
 
 #[contracterror]
 #[derive(Copy, Clone, Debug, Eq, PartialEq, PartialOrd, Ord)]
 #[repr(u32)]
 pub enum Error {
+    /// The vault has already been initialized and cannot be initialized again.
     AlreadyInitialized = 1,
+    /// The vault has not been initialized yet.
     NotInitialized = 2,
+    /// The requested stream id does not exist.
     StreamNotFound = 3,
+    /// A deposit, rate, or amount was zero or negative.
     InvalidAmount = 4,
+    /// The stream has accrued nothing since its last checkpoint.
     NothingToWithdraw = 5,
+    /// The vault is paused; fund-moving operations are blocked.
     ContractPaused = 6,
+    /// The requested fee exceeds `MAX_FEE_BPS`.
     FeeTooHigh = 7,
+    /// `accept_admin` or `cancel_admin_proposal` was called without a prior pending proposal.
     NoPendingAdmin = 8,
     /// A stream's `balance` or `withdrawn` (or the stream-id counter) would
     /// leave its type's range. Returned instead of letting the release
@@ -477,15 +437,17 @@ pub enum Error {
     /// `set_treasury` was given the vault's own address. Fees paid there
     /// could never be moved out again.
     InvalidTreasury = 11,
+    /// The vault is already paused.
     AlreadyPaused = 12,
+    /// The vault is already unpaused.
     AlreadyUnpaused = 13,
     /// `deposit` was below the configured `min_deposit`.
     DepositTooLow = 14,
-    /// `top_up` or `modify_rate` was called on a stream that `cancel_stream`
-    /// has already closed out. A cancelled stream's rate and balance are
-    /// zeroed for good; topping it up would just sit inert, and changing
-    /// its rate would quietly revive a stream the backend already treats
-    /// as terminal.
+    /// An operation that changes a stream was called after `cancel_stream` or
+    /// `rescue_stream` closed it out. A cancelled stream's rate and balance are
+    /// zeroed for good; topping it up would just sit inert, and changing its
+    /// rate would quietly revive a stream the backend already treats as
+    /// terminal.
     StreamCancelled = 15,
     /// The proposed administrator is not a valid replacement.
     InvalidAdmin = 16,
@@ -499,7 +461,7 @@ pub enum Error {
     /// `NextStreamId` was missing from instance storage when `create_stream`
     /// tried to read it. `init` always sets it, so this should be
     /// unreachable in practice, but a missing counter must never be
-    /// silently treated as `0` — that could collide with an existing
+    /// silently treated as `0` ΓÇö that could collide with an existing
     /// stream. Returned instead of defaulting.
     StreamCounterMissing = 19,
     /// The admin has renounced control, so admin-gated calls are permanently
@@ -536,7 +498,8 @@ pub enum Error {
     /// `create_stream_with_start` was given a `start` more than
     /// `MAX_START_DELAY_SECONDS` ahead of the current ledger time.
     StartTooFar = 30,
-    /// A creation entry point was given a `memo` longer than `MAX_MEMO_BYTES`.
+    /// A creation entry point or `set_memo` was given a `memo` longer than
+    /// `MAX_MEMO_BYTES`.
     MemoTooLong = 31,
     /// `pause_stream` was called on a stream that is already paused.
     StreamAlreadyPaused = 32,
@@ -567,6 +530,40 @@ pub enum Error {
     /// A batch is all-or-nothing, so a single foreign stream rejects the
     /// whole call rather than cancelling the caller's streams around it.
     NotStreamOwner = 40,
+    /// `create_stream` or `top_up` was given a deposit that would push the
+    /// stream's balance above the admin-configured `max_deposit_per_stream`.
+    /// Only raised when an admin has set a ceiling via
+    /// `set_max_deposit_per_stream`.
+    DepositTooHigh = 41,
+    /// `sweep_surplus` or `sweep_surplus_to` named the vault itself as the
+    /// destination, which would move nothing.
+    InvalidSweepDestination = 42,
+    /// `pause_stream` was called on a stream that ran to completion
+    /// (`Drained`). It was not cancelled: it paid out in full.
+    StreamDrained = 43,
+    /// `pause_stream` was called on a stream whose balance is zero but that is
+    /// neither cancelled, drained nor paused, so there is nothing to pause.
+    StreamEmpty = 44,
+    /// `set_registry` was given an address that does not answer the
+    /// registry's `ngo_count` probe: a plain account, the vault itself, or
+    /// an unrelated contract. Storing it would make every registry check
+    /// fail closed until the admin noticed and cleared it. See issue #403.
+    InvalidRegistry = 45,
+    /// `create_stream` or `top_up` would push the token's committed balance
+    /// above the admin-configured per-token cap. See `set_token_cap` and
+    /// issue #437.
+    TokenCapExceeded = 46,
+    /// `reduce_balance`: stream is no longer active after settlement (#642).
+    StreamNotActive = 47,
+    /// `reduce_balance`: amount is at or above the settled balance (#642).
+    AmountTooLarge = 48,
+    /// `cancel_stream`, `cancel_streams`, or `rescue_stream` was called on a
+    /// stream that had already been closed out. Distinct from `StreamCancelled`
+    /// so a client can tell a repeated closeout from a mutation blocked by an
+    /// already-cancelled stream.
+    StreamAlreadyCancelled = 49,
+    /// `accept_admin` was called without a pending owner transfer.
+    NoPendingOwnerTransfer = 50,
     // Error numbers are append-only: never renumber, reuse, or remove a
     // variant. New errors take the next unused number. See
     // docs/UPGRADE_POLICY.md.
@@ -604,20 +601,13 @@ const DEFAULT_MAX_STREAMS_PER_DONOR: u64 = 100;
 const MAX_START_DELAY_SECONDS: u64 = 365 * 24 * 60 * 60;
 
 /// Longest stream memo accepted by the create entry points (issue #341). A memo
-/// is a short tag (a campaign id, say), not a payload — 32 bytes is plenty and
+/// is a short tag (a campaign id, say), not a payload ΓÇö 32 bytes is plenty and
 /// keeps the stored record and `created` event small.
 const MAX_MEMO_BYTES: u32 = 32;
 
-/// Approximate ledgers per day at a 5-second close time. Used to express
-/// storage TTLs (which the network counts in ledgers, not wall time) in
-/// human terms.
-const DAY_IN_LEDGERS: u32 = 17_280;
-
-const INSTANCE_BUMP_AMOUNT: u32 = 30 * DAY_IN_LEDGERS;
-const INSTANCE_LIFETIME_THRESHOLD: u32 = INSTANCE_BUMP_AMOUNT - DAY_IN_LEDGERS;
-
-const STREAM_BUMP_AMOUNT: u32 = 90 * DAY_IN_LEDGERS;
-const STREAM_LIFETIME_THRESHOLD: u32 = STREAM_BUMP_AMOUNT - DAY_IN_LEDGERS;
+/// Stream-specific bump and threshold amounts, using the 90-day persistent entry constants.
+const STREAM_BUMP_AMOUNT: u32 = PERSISTENT_BUMP_AMOUNT;
+const STREAM_LIFETIME_THRESHOLD: u32 = PERSISTENT_LIFETIME_THRESHOLD;
 
 /// Keeps the contract instance (admin, config, next-id counter) from being
 /// archived. Called on every state-changing entry point.
@@ -632,7 +622,7 @@ fn extend_instance_ttl(env: &Env) {
 /// its donor and NGO between activity.
 fn extend_stream_ttl(env: &Env, stream_id: u64) {
     env.storage().persistent().extend_ttl(
-        &DataKey::Stream(stream_id),
+        &DataKey::StreamV2(stream_id),
         STREAM_LIFETIME_THRESHOLD,
         STREAM_BUMP_AMOUNT,
     );
@@ -640,16 +630,68 @@ fn extend_stream_ttl(env: &Env, stream_id: u64) {
 
 /// Extends a cancelled stream beyond the normal retention period by the
 /// configured indexing grace period.
+///
+/// The threshold is the extended window itself, not the ordinary stream
+/// threshold: `load_stream` / `save_stream` may already have bumped the entry
+/// to `STREAM_BUMP_AMOUNT`, which sits above the ordinary threshold and would
+/// otherwise make this extension a no-op.
 fn extend_cancelled_stream_ttl(env: &Env, stream_id: u64, grace_ledgers: u32) -> Result<(), Error> {
     let bump_amount = STREAM_BUMP_AMOUNT
         .checked_add(grace_ledgers)
         .ok_or(Error::ArithmeticOverflow)?;
-    env.storage().persistent().extend_ttl(
-        &DataKey::Stream(stream_id),
-        STREAM_LIFETIME_THRESHOLD,
-        bump_amount,
-    );
+    env.storage()
+        .persistent()
+        .extend_ttl(&DataKey::StreamV2(stream_id), bump_amount, bump_amount);
     Ok(())
+}
+
+/// Loads a stream from persistent storage, bumping its TTL on access so an
+/// actively used stream cannot be archived out from under its donor or NGO.
+fn load_stream(env: &Env, stream_id: u64) -> Result<Stream, Error> {
+    try_load_stream(env, stream_id).ok_or(Error::StreamNotFound)
+}
+
+/// Loads a stream for a single-stream donor entry point, requires the donor's
+/// authorization, and rejects a stream that has already been cancelled.
+fn require_stream_donor(env: &Env, stream_id: u64) -> Result<Stream, Error> {
+    let stream = load_stream(env, stream_id)?;
+    stream.donor.require_auth();
+    if stream.is_cancelled() {
+        return Err(Error::StreamCancelled);
+    }
+    Ok(stream)
+}
+
+/// Like [`load_stream`] for read paths where a missing id is a normal result
+/// (batch lookups and index scans): returns `None` but still bumps the TTL of
+/// every entry that exists. Legacy streams stored under `DataKey::Stream`
+/// are converted and written to `DataKey::StreamV2` on first access.
+fn try_load_stream(env: &Env, stream_id: u64) -> Option<Stream> {
+    if let Some(stream) = env
+        .storage()
+        .persistent()
+        .get::<_, Stream>(&DataKey::StreamV2(stream_id))
+    {
+        extend_stream_ttl(env, stream_id);
+        return Some(stream);
+    }
+
+    let legacy: LegacyStream = env
+        .storage()
+        .persistent()
+        .get(&DataKey::Stream(stream_id))?;
+    let stream = Stream::from(legacy);
+    save_stream(env, stream_id, &stream);
+    Some(stream)
+}
+
+/// Saves a stream to persistent storage and bumps its TTL in the same step, so
+/// no caller can write a stream and forget to keep its entry alive.
+fn save_stream(env: &Env, stream_id: u64, stream: &Stream) {
+    env.storage()
+        .persistent()
+        .set(&DataKey::StreamV2(stream_id), stream);
+    extend_stream_ttl(env, stream_id);
 }
 
 /// Reads the configured admin and requires their auth, failing with
@@ -733,6 +775,70 @@ fn add_committed(env: &Env, token: &Address, delta: i128) -> Result<(), Error> {
     Ok(())
 }
 
+// A missing aggregate can be from an older deployment. Rebuild it from the
+// existing streams without writing on a view, then persist it on the next
+// successful mutation for this donor and token.
+fn read_donor_totals(
+    env: &Env,
+    key: &DataKey,
+    donor: &Address,
+    token: &Address,
+) -> Result<DonorTotals, Error> {
+    let storage = env.storage().persistent();
+    if let Some(totals) = storage.get(key) {
+        return Ok(totals);
+    }
+
+    let mut totals = DonorTotals::default();
+    let instance = env.storage().instance();
+    if instance.has(&DataKey::DonorTotalsIndexedFromStart) {
+        return Ok(totals);
+    }
+    let total: u64 = instance.get(&DataKey::NextStreamId).unwrap_or(0);
+    for id in 0..total {
+        let Some(stream) = try_load_stream(env, id) else {
+            continue;
+        };
+        if stream.donor == *donor && stream.token == *token {
+            totals = adjust_donor_totals(totals, stream.balance, stream.withdrawn)?;
+        }
+    }
+    Ok(totals)
+}
+
+fn adjust_donor_totals(
+    totals: DonorTotals,
+    committed_delta: i128,
+    withdrawn_delta: i128,
+) -> Result<DonorTotals, Error> {
+    Ok(DonorTotals {
+        committed: totals
+            .committed
+            .checked_add(committed_delta)
+            .ok_or(Error::ArithmeticOverflow)?,
+        withdrawn: totals
+            .withdrawn
+            .checked_add(withdrawn_delta)
+            .ok_or(Error::ArithmeticOverflow)?,
+    })
+}
+
+fn update_donor_totals(
+    env: &Env,
+    donor: &Address,
+    token: &Address,
+    committed_delta: i128,
+    withdrawn_delta: i128,
+) -> Result<(), Error> {
+    let key = DataKey::DonorTotals(donor.clone(), token.clone());
+    let totals = read_donor_totals(env, &key, donor, token)?;
+    let next = adjust_donor_totals(totals, committed_delta, withdrawn_delta)?;
+    let storage = env.storage().persistent();
+    storage.set(&key, &next);
+    storage.extend_ttl(&key, STREAM_LIFETIME_THRESHOLD, STREAM_BUMP_AMOUNT);
+    Ok(())
+}
+
 /// If an NGO registry is configured, verifies that `ngo` is approved/verified.
 /// If no registry is configured, verification is skipped and this returns `Ok(())`.
 /// Returns `Error::NgoNotVerified` if the NGO is unverified, unregistered, revoked,
@@ -761,7 +867,7 @@ fn require_verified_ngo(env: &Env, ngo: &Address) -> Result<(), Error> {
 /// Moves `amount` from a stream's `balance` into its `withdrawn` total,
 /// failing with `Error::ArithmeticOverflow` rather than panicking if
 /// either would leave i128's range.
-fn record_payout(stream: &mut Stream, amount: i128) -> Result<(), Error> {
+fn record_payout(env: &Env, stream: &mut Stream, amount: i128) -> Result<(), Error> {
     stream.balance = stream
         .balance
         .checked_sub(amount)
@@ -770,7 +876,7 @@ fn record_payout(stream: &mut Stream, amount: i128) -> Result<(), Error> {
         .withdrawn
         .checked_add(amount)
         .ok_or(Error::ArithmeticOverflow)?;
-    Ok(())
+    update_donor_totals(env, &stream.donor, &stream.token, -amount, amount)
 }
 
 /// Derives the fee taken from a payout as `accrued - net`, where `net` is
@@ -787,7 +893,7 @@ fn fee_from_payout(accrued: i128, net: i128) -> Result<i128, Error> {
 
 /// Computes `amount * fee_bps / 10_000` without an intermediate overflow.
 /// `amount * fee_bps` can exceed `i128::MAX` for a large `amount` even
-/// though `fee_bps` is capped at `MAX_FEE_BPS` (1_000) — a naive
+/// though `fee_bps` is capped at `MAX_FEE_BPS` (1_000) ΓÇö a naive
 /// `amount * fee_bps` (or a `saturating_mul` that silently clamps the
 /// overflowed product before dividing) both under-count the fee for such
 /// amounts. Splitting `amount` into a quotient/remainder around the 10_000
@@ -819,7 +925,7 @@ fn effective_fee_bps(env: &Env, token: &Address) -> u32 {
 
 /// Pays `amount` out to the NGO, skimming a protocol fee to the treasury
 /// first if one is configured. With no treasury set, the full amount goes
-/// to the NGO regardless of `fee_bps` — there's nowhere to send a fee.
+/// to the NGO regardless of `fee_bps` ΓÇö there's nowhere to send a fee.
 ///
 /// Returns the net amount actually transferred to the NGO. This is the
 /// single place the fee split is computed, so callers that report the
@@ -849,12 +955,63 @@ fn pay_ngo(env: &Env, token_client: &token::Client, ngo: &Address, amount: i128)
 /// Resolves where a payout for `ngo` should be sent: the payout address the
 /// NGO configured via `set_payout_address`, or the NGO owner address itself
 /// when none is set. Withdrawals and NGO-initiated declines use this
-/// destination while the NGO owner still authorizes the operation.
+/// destination while the NGO owner key only authorises.
 fn payout_destination(env: &Env, ngo: &Address) -> Address {
     env.storage()
         .persistent()
         .get(&DataKey::NgoPayoutAddress(ngo.clone()))
         .unwrap_or_else(|| ngo.clone())
+}
+
+/// Shared implementation of `sweep_surplus` and `sweep_surplus_to`. `None`
+/// resolves the destination from the configured treasury (`NoTreasury` when
+/// unset); `Some` sweeps to the caller-supplied address instead (issue #439).
+fn sweep_surplus_inner(
+    env: Env,
+    token: Address,
+    amount: i128,
+    destination: Option<Address>,
+) -> Result<(), Error> {
+    require_admin(&env)?;
+    require_not_paused(&env)?;
+
+    if amount <= 0 {
+        return Err(Error::InvalidAmount);
+    }
+
+    let destination = match destination {
+        Some(destination) => destination,
+        None => env
+            .storage()
+            .instance()
+            .get(&DataKey::Treasury)
+            .ok_or(Error::NoTreasury)?,
+    };
+    if destination == env.current_contract_address() {
+        return Err(Error::InvalidSweepDestination);
+    }
+
+    let token_client = token::Client::new(&env, &token);
+    let held = token_client.balance(&env.current_contract_address());
+    // Anything held beyond the streams' committed balance is sweatable. A
+    // broken invariant (held below committed) leaves no surplus rather than
+    // underflowing, so a sweep is simply rejected.
+    let surplus = held.saturating_sub(get_committed(&env, &token));
+    if amount > surplus {
+        return Err(Error::SweepExceedsSurplus);
+    }
+
+    token_client.transfer(&env.current_contract_address(), &destination, &amount);
+    extend_instance_ttl(&env);
+
+    SurplusSweptEvent {
+        token,
+        amount,
+        destination,
+    }
+    .publish(&env);
+
+    Ok(())
 }
 
 /// Returns the admin-configured maximum per-second rate, if any. `None`
@@ -874,6 +1031,36 @@ fn min_duration_seconds(env: &Env) -> u64 {
         .unwrap_or(0)
 }
 
+/// Returns the admin-configured maximum balance a single stream may hold
+/// (at creation or after a top-up), if any. `None` (the default) means no
+/// ceiling is enforced, so the checks in `create_stream_inner` and `top_up`
+/// are skipped entirely.
+fn max_deposit_per_stream_cap(env: &Env) -> Option<i128> {
+    env.storage().instance().get(&DataKey::MaxDepositPerStream)
+}
+
+/// Returns the admin-configured maximum committed balance for `token`, if any.
+/// `None` (the default) means no per-token total cap is enforced. See issue #437.
+fn token_cap_limit(env: &Env, token: &Address) -> Option<i128> {
+    env.storage()
+        .persistent()
+        .get(&DataKey::TokenCap(token.clone()))
+}
+
+/// Ensures adding `additional` units of `token` to the vault's committed
+/// balance does not exceed the token's configured deposit cap, if any.
+fn check_token_cap(env: &Env, token: &Address, additional: i128) -> Result<(), Error> {
+    if let Some(cap) = token_cap_limit(env, token) {
+        let next_committed = get_committed(env, token)
+            .checked_add(additional)
+            .ok_or(Error::ArithmeticOverflow)?;
+        if next_committed > cap {
+            return Err(Error::TokenCapExceeded);
+        }
+    }
+    Ok(())
+}
+
 /// Returns true when a stream holding `balance` at a per-second `rate` would
 /// deplete in fewer than `min_duration` seconds. A `min_duration` of `0`
 /// disables the check.
@@ -891,6 +1078,59 @@ fn depletes_before_min_duration(balance: i128, rate: i128, min_duration: u64) ->
         Some(threshold) => balance <= threshold,
         None => true,
     }
+}
+
+/// The token / deposit / rate checks shared by `create_stream_inner` and
+/// `preview_stream`. Keeping them in one place means the preview cannot
+/// drift from the real creation call for these inputs.
+fn validate_stream_token_and_amount(
+    env: &Env,
+    token: &Address,
+    deposit: i128,
+    rate: i128,
+) -> Result<(), Error> {
+    // The vault is not a token contract, so the deposit could never move.
+    if token == &env.current_contract_address() {
+        return Err(Error::InvalidToken);
+    }
+    if deposit <= 0 || rate <= 0 {
+        return Err(Error::InvalidAmount);
+    }
+    Ok(())
+}
+
+/// The admin-configured limits shared by `create_stream_inner` and
+/// `preview_stream`: minimum deposit, maximum rate, maximum per-stream
+/// deposit, per-token total deposit cap, and minimum duration.
+fn validate_stream_config_limits(
+    env: &Env,
+    token: &Address,
+    deposit: i128,
+    rate: i128,
+) -> Result<(), Error> {
+    if deposit < DonationVault::min_deposit(env.clone()) {
+        return Err(Error::DepositTooLow);
+    }
+
+    if let Some(max_rate) = max_rate_cap(env) {
+        if rate > max_rate {
+            return Err(Error::RateTooHigh);
+        }
+    }
+
+    if let Some(max_dep) = max_deposit_per_stream_cap(env) {
+        if deposit > max_dep {
+            return Err(Error::DepositTooHigh);
+        }
+    }
+
+    check_token_cap(env, token, deposit)?;
+
+    if depletes_before_min_duration(deposit, rate, min_duration_seconds(env)) {
+        return Err(Error::StreamTooShort);
+    }
+
+    Ok(())
 }
 
 fn record_outflow_totals(env: &Env, gross: i128, fee: i128) -> Result<(), Error> {
@@ -925,15 +1165,34 @@ fn record_outflow_totals(env: &Env, gross: i128, fee: i128) -> Result<(), Error>
 
 /// The timestamp a stream's accrual is measured from: the later of its last
 /// checkpoint and its `start`. Until `start` arrives this is `start` itself,
-/// so `now - base` is zero and nothing accrues — the cliff — even though
+/// so `now - base` is zero and nothing accrues ΓÇö the cliff ΓÇö even though
 /// `last_update` may have been checkpointed earlier. See issue #337.
 fn accrual_base(stream: &Stream) -> u64 {
     stream.last_update.max(stream.start)
 }
 
-/// Records accrued funds and moves the stream's checkpoint without making
-/// an external transfer.
-fn checkpoint_stream(stream: &mut Stream, now: u64) -> Result<i128, Error> {
+/// Settles the accrual accumulated since the stream's last checkpoint.
+///
+/// This is shared by every operation that changes a stream's balance or rate
+/// so payout accounting, checked arithmetic, and the checkpoint timestamp
+/// cannot drift between entry points.
+///
+/// It marks an emptied Active stream `Drained` but does **not** emit the
+/// `drained` event itself: `cancel_stream` and `top_up` reuse this to settle a
+/// stream they are about to reclassify (Cancelled / Active), so the "ran to
+/// completion" event would be spurious for them. Every other caller goes
+/// through the [`settle`] wrapper, which announces the transition (issue #344).
+fn settle_core(env: &Env, stream: &mut Stream, now: u64) -> Result<i128, Error> {
+    let accrued = checkpoint_stream(env, stream, now)?;
+    let ngo = stream.ngo.clone();
+    pay_settled_accrual(env, stream, &ngo, accrued)?;
+    Ok(accrued)
+}
+
+/// Records the accrual since the last checkpoint on `stream` and moves the
+/// checkpoint to `now`, without making any external transfer. Marks an
+/// emptied Active stream `Drained`.
+fn checkpoint_stream(env: &Env, stream: &mut Stream, now: u64) -> Result<i128, Error> {
     let accrued = if stream.status == StreamStatus::Paused {
         0
     } else {
@@ -943,7 +1202,7 @@ fn checkpoint_stream(stream: &mut Stream, now: u64) -> Result<i128, Error> {
 
     if accrued > 0 {
         // Update stream state before the external token transfer
-        record_payout(stream, accrued)?;
+        record_payout(env, stream, accrued)?;
     }
     stream.last_update = now;
 
@@ -955,6 +1214,8 @@ fn checkpoint_stream(stream: &mut Stream, now: u64) -> Result<i128, Error> {
     Ok(accrued)
 }
 
+/// Pays a checkpointed `accrued` amount to `payout`, net of the protocol fee.
+/// External token transfer is the last step of every settlement.
 fn pay_settled_accrual(
     env: &Env,
     stream: &Stream,
@@ -962,6 +1223,9 @@ fn pay_settled_accrual(
     accrued: i128,
 ) -> Result<(), Error> {
     if accrued > 0 {
+        // The accrued amount leaves the vault's committed balance here: this
+        // is the single place a payout is sent, so every entry point that
+        // settles a stream inherits the reduction (issue #346).
         add_committed(env, &stream.token, -accrued)?;
         let token_client = token::Client::new(env, &stream.token);
         let fee = compute_fee(env, &stream.token, accrued);
@@ -969,14 +1233,6 @@ fn pay_settled_accrual(
         pay_ngo(env, &token_client, payout, accrued);
     }
     Ok(())
-}
-
-/// Settles a checkpoint without emitting a drained event. Use `settle` when
-/// the caller does not intend to reclassify the stream after settlement.
-fn settle_core(env: &Env, stream: &mut Stream, now: u64) -> Result<i128, Error> {
-    let accrued = checkpoint_stream(stream, now)?;
-    pay_settled_accrual(env, stream, &stream.ngo, accrued)?;
-    Ok(accrued)
 }
 
 /// Settles a stream and, if that emptied it, publishes the `drained` event
@@ -995,8 +1251,13 @@ fn settle(env: &Env, stream_id: u64, stream: &mut Stream, now: u64) -> Result<i1
     Ok(accrued)
 }
 
-/// Settles a final checkpoint and refunds the untouched balance. Store the
-/// terminal state before invoking the token contract.
+/// Settles a final checkpoint on `stream`, pays the accrual to `payout`,
+/// refunds the untouched balance to the donor, and leaves the stream zeroed
+/// with the terminal `status`. The terminal state is stored before any token
+/// is transferred. Returns `(accrued, refund)`.
+///
+/// Shared by donor cancellation and NGO decline so settlement, refund,
+/// committed-balance accounting and TTL retention cannot drift between them.
 fn close_stream(
     env: &Env,
     stream_id: u64,
@@ -1006,17 +1267,22 @@ fn close_stream(
     status: StreamStatus,
     payout: &Address,
 ) -> Result<(i128, i128), Error> {
-    let accrued = checkpoint_stream(&mut stream, now)?;
+    let accrued = checkpoint_stream(env, &mut stream, now)?;
+
     let refund = stream.balance;
+    if refund > 0 {
+        update_donor_totals(env, &stream.donor, &stream.token, -refund, 0)?;
+    }
+
+    // Update state before the external token transfers
     stream.balance = 0;
     stream.rate = 0;
-    stream.cancelled = true;
+    stream.last_update = now;
     stream.status = status;
-    env.storage()
-        .persistent()
-        .set(&DataKey::Stream(stream_id), &stream);
+    save_stream(env, stream_id, &stream);
     extend_cancelled_stream_ttl(env, stream_id, grace_ledgers)?;
 
+    // External token transfers are the last step
     if refund > 0 {
         add_committed(env, &stream.token, -refund)?;
     }
@@ -1028,10 +1294,18 @@ fn close_stream(
             &refund,
         );
     }
+
     Ok((accrued, refund))
 }
 
-/// Shared implementation behind donor-initiated single and batch cancellation.
+/// Shared implementation behind `cancel_stream` and `cancel_streams`: settles
+/// whatever has accrued on `stream` to the NGO, refunds the untouched
+/// remainder to the donor, and leaves the stream zeroed and marked cancelled.
+///
+/// The caller has already loaded the stream, authorised its donor, and
+/// rejected an already-cancelled stream. Keeping the body here means the
+/// single and batch entry points cannot drift on settlement, refund,
+/// committed-balance accounting, TTL retention, or event emission.
 fn cancel_stream_inner(
     env: &Env,
     stream_id: u64,
@@ -1051,7 +1325,7 @@ fn cancel_stream_inner(
     )?;
 
     // Only emit the cancel event when something actually moved. When both
-    // values are zero the stream was already cancelled — emitting here would
+    // values are zero the stream was already cancelled ΓÇö emitting here would
     // produce a duplicate that an indexer can't distinguish from a real
     // cancellation (see issue #91).
     if accrued > 0 || refund > 0 {
@@ -1070,8 +1344,8 @@ fn cancel_stream_inner(
 /// and `create_stream_with_memo`: validates the arguments, records the stream,
 /// and pulls the deposit into the vault.
 ///
-/// `start` is the cliff timestamp — the ledger time before which nothing
-/// accrues — or `None` for a stream that begins accruing immediately, in which
+/// `start` is the cliff timestamp ΓÇö the ledger time before which nothing
+/// accrues ΓÇö or `None` for a stream that begins accruing immediately, in which
 /// case it defaults to the current ledger time (issue #337). `memo` is the
 /// donor's optional tag, empty when none was supplied (issue #341).
 #[allow(clippy::too_many_arguments)]
@@ -1103,13 +1377,8 @@ fn create_stream_inner(
     if ngo == vault {
         return Err(Error::InvalidNgo);
     }
-    if token == vault {
-        return Err(Error::InvalidToken);
-    }
 
-    if deposit <= 0 || rate <= 0 {
-        return Err(Error::InvalidAmount);
-    }
+    validate_stream_token_and_amount(&env, &token, deposit, rate)?;
 
     // The cliff, if any, may sit up to `MAX_START_DELAY_SECONDS` ahead of now
     // (issue #337). Anything further is treated as a mistyped date so a deposit
@@ -1128,25 +1397,11 @@ fn create_stream_inner(
         return Err(Error::MemoTooLong);
     }
 
-    if deposit < DonationVault::min_deposit(env.clone()) {
-        return Err(Error::DepositTooLow);
-    }
-
-    // Optional per-second ceiling (issue #339): a rate above the
-    // admin-configured maximum is rejected before any funds move.
-    if let Some(max_rate) = max_rate_cap(&env) {
-        if rate > max_rate {
-            return Err(Error::RateTooHigh);
-        }
-    }
-
-    // Optional minimum lifespan (issue #340): a deposit that would drain in
-    // fewer than `min_duration` seconds is almost always a mistyped rate, so
-    // it is rejected before any funds move. Distinct from `DepositTooLow`
-    // (deposit size alone) and `InvalidAmount` (zero/negative).
-    if depletes_before_min_duration(deposit, rate, min_duration_seconds(&env)) {
-        return Err(Error::StreamTooShort);
-    }
+    // Admin-configured limits: minimum deposit (issue #76), per-second rate
+    // ceiling (issue #339), per-stream deposit ceiling, per-token total
+    // deposit cap (issue #437), and minimum lifespan (issue #340). Shared
+    // with `preview_stream` so the two can never disagree on these checks.
+    validate_stream_config_limits(&env, &token, deposit, rate)?;
 
     // Per-donor stream cap (issue #94). Read before the token transfer
     // so a rejected donor is rejected without moving funds.
@@ -1195,13 +1450,13 @@ fn create_stream_inner(
         last_update: now,
         memo: memo.clone(),
         status: StreamStatus::Active,
-        cancelled: false,
     };
 
+    // Load any legacy totals before adding the stream to storage.
+    update_donor_totals(&env, &donor, &token, deposit, 0)?;
+
     // Write all state before the external token transfer
-    env.storage()
-        .persistent()
-        .set(&DataKey::Stream(stream_id), &stream);
+    save_stream(&env, stream_id, &stream);
     let ngo_key = DataKey::NgoStreams(ngo.clone());
     let mut ngo_streams: Vec<u64> = env
         .storage()
@@ -1234,7 +1489,6 @@ fn create_stream_inner(
         .set(&DataKey::TotalDonated, &next_total);
 
     extend_instance_ttl(&env);
-    extend_stream_ttl(&env, stream_id);
 
     // The deposit now belongs to this stream, so record it against the
     // token's committed balance before the funds move (issue #346).
@@ -1267,6 +1521,9 @@ impl DonationVault {
     pub fn __constructor(env: Env, admin: Address) {
         env.storage().instance().set(&DataKey::Admin, &admin);
         env.storage().instance().set(&DataKey::NextStreamId, &0u64);
+        env.storage()
+            .instance()
+            .set(&DataKey::DonorTotalsIndexedFromStart, &true);
         env.storage().instance().set(&DataKey::MinDeposit, &0i128);
         env.storage().instance().set(&DataKey::TotalDonated, &0i128);
         env.storage()
@@ -1307,6 +1564,9 @@ impl DonationVault {
         }
         env.storage().instance().set(&DataKey::Admin, &admin);
         env.storage().instance().set(&DataKey::NextStreamId, &0u64);
+        env.storage()
+            .instance()
+            .set(&DataKey::DonorTotalsIndexedFromStart, &true);
         env.storage().instance().set(&DataKey::MinDeposit, &0i128);
         env.storage().instance().set(&DataKey::TotalDonated, &0i128);
         env.storage()
@@ -1492,7 +1752,7 @@ impl DonationVault {
             .storage()
             .instance()
             .get(&DataKey::PendingAdmin)
-            .ok_or(Error::NoPendingAdmin)?;
+            .ok_or(Error::NoPendingOwnerTransfer)?;
         pending.require_auth();
 
         env.storage().instance().set(&DataKey::Admin, &pending);
@@ -1565,18 +1825,48 @@ impl DonationVault {
     /// let stream = client.get_stream(&stream_id);
     /// assert_eq!(stream.balance, 1_000);
     /// assert_eq!(stream.rate, 10);
-    /// assert!(!stream.cancelled);
+    /// assert!(!stream.is_cancelled());
     ///
-    /// // Once cancelled, `cancelled` stays true even though a drained
+    /// // Once cancelled, `status` stays Cancelled even though a drained
     /// // (fully withdrawn) stream would also show `rate == 0 && balance == 0`.
     /// client.cancel_stream(&stream_id);
-    /// assert!(client.get_stream(&stream_id).cancelled);
+    /// assert!(client.get_stream(&stream_id).is_cancelled());
     /// ```
     pub fn get_stream(env: Env, stream_id: u64) -> Result<Stream, Error> {
+        load_stream(&env, stream_id)
+    }
+
+    /// Returns whether a stream record exists for `stream_id`.
+    ///
+    /// Unlike `get_stream`, an unknown id returns `false` instead of
+    /// `Error::StreamNotFound`. Cancelled and drained streams still have stored
+    /// records, so they return `true`. Read-only; requires no authorization.
+    ///
+    /// # Examples
+    ///
+    /// ```rust,no_run
+    /// # use soroban_sdk::{testutils::Address as _, token, Address, Env};
+    /// # use donation_vault::{DonationVault, DonationVaultArgs, DonationVaultClient};
+    /// # let env = Env::default();
+    /// # env.mock_all_auths();
+    /// # let admin = Address::generate(&env);
+    /// # let contract_id = env.register(DonationVault, DonationVaultArgs::__constructor(&admin));
+    /// # let client = DonationVaultClient::new(&env, &contract_id);
+    /// # let token_admin = Address::generate(&env);
+    /// # let sac = env.register_stellar_asset_contract_v2(token_admin.clone());
+    /// # let token_client = token::StellarAssetClient::new(&env, &sac.address());
+    /// # let donor = Address::generate(&env);
+    /// # let ngo = Address::generate(&env);
+    /// # token_client.mint(&donor, &1_000);
+    /// assert!(!client.has_stream(&0));
+    /// let stream_id = client.create_stream(&donor, &ngo, &sac.address(), &1_000, &10);
+    /// assert!(client.has_stream(&stream_id));
+    /// ```
+    pub fn has_stream(env: Env, stream_id: u64) -> bool {
         env.storage()
             .persistent()
-            .get(&DataKey::Stream(stream_id))
-            .ok_or(Error::StreamNotFound)
+            .has(&DataKey::StreamV2(stream_id))
+            || env.storage().persistent().has(&DataKey::Stream(stream_id))
     }
 
     /// Reads multiple streams in a single call, returning one entry per
@@ -1621,7 +1911,7 @@ impl DonationVault {
         }
         let mut streams: Vec<Option<Stream>> = Vec::new(&env);
         for id in ids.iter() {
-            streams.push_back(env.storage().persistent().get(&DataKey::Stream(id)));
+            streams.push_back(try_load_stream(&env, id));
         }
         Ok(streams)
     }
@@ -1629,7 +1919,7 @@ impl DonationVault {
     /// Lists every stream id belonging to `donor`, in creation order.
     ///
     /// Cancelled streams are still included because their records are kept
-    /// (callers can inspect `status`/`cancelled`). This is a read-only view.
+    /// (callers can inspect `status`). This is a read-only view.
     pub fn streams_by_donor(env: Env, donor: Address) -> Vec<u64> {
         let total: u64 = env
             .storage()
@@ -1638,11 +1928,7 @@ impl DonationVault {
             .unwrap_or(0);
         let mut ids = Vec::new(&env);
         for id in 0..total {
-            if let Some(stream) = env
-                .storage()
-                .persistent()
-                .get::<_, Stream>(&DataKey::Stream(id))
-            {
+            if let Some(stream) = try_load_stream(&env, id) {
                 if stream.donor == donor {
                     ids.push_back(id);
                 }
@@ -1662,6 +1948,41 @@ impl DonationVault {
             .persistent()
             .get(&DataKey::DonorStreamCount(donor))
             .unwrap_or(0)
+    }
+
+    /// Returns how many more streams `donor` may create before reaching the
+    /// current per-donor cap.
+    ///
+    /// This is `max_streams_per_donor() - donor_stream_count(donor)`, clamped
+    /// at zero when the cap has been lowered below streams already created.
+    /// Cancelled streams still count, matching `donor_stream_count` and the
+    /// check in `create_stream`. This is a read-only view requiring no auth.
+    ///
+    /// # Examples
+    ///
+    /// ```rust,no_run
+    /// # use soroban_sdk::{testutils::Address as _, Address, Env};
+    /// # use donation_vault::{DonationVault, DonationVaultClient};
+    /// # let env = Env::default();
+    /// # env.mock_all_auths();
+    /// # let contract_id = env.register(DonationVault, ());
+    /// # let client = DonationVaultClient::new(&env, &contract_id);
+    /// # let admin = Address::generate(&env);
+    /// # client.init(&admin);
+    /// let donor = Address::generate(&env);
+    /// assert_eq!(client.remaining_stream_slots(&donor), 100);
+    /// ```
+    pub fn remaining_stream_slots(env: Env, donor: Address) -> u64 {
+        let cap = Self::max_streams_per_donor(env.clone());
+        let used = Self::donor_stream_count(env, donor);
+        cap.saturating_sub(used)
+    }
+
+    /// Returns committed and gross withdrawn funds for the donor and token.
+    /// Requires no authorization and does not mutate storage.
+    pub fn donor_totals(env: Env, donor: Address, token: Address) -> Result<DonorTotals, Error> {
+        let key = DataKey::DonorTotals(donor.clone(), token.clone());
+        read_donor_totals(&env, &key, &donor, &token)
     }
 
     /// Lists stream ids associated with an NGO in creation order.
@@ -1684,6 +2005,115 @@ impl DonationVault {
             }
         }
         ids
+    }
+
+    /// Returns the total number of streams ever associated with `ngo`.
+    ///
+    /// Counts every entry in the NGO's stream index, including cancelled and
+    /// drained streams, so it is the full size of the list paged by
+    /// `streams_by_ngo`. Transfers remove the stream from the old NGO's index
+    /// and append it to the new NGO's, updating both counts immediately.
+    /// Returns `0` for an NGO that has never had a stream. Read-only; requires
+    /// no authorization.
+    ///
+    /// # Examples
+    ///
+    /// ```rust,no_run
+    /// # use soroban_sdk::{testutils::Address as _, token, Address, Env};
+    /// # use donation_vault::{DonationVault, DonationVaultArgs, DonationVaultClient};
+    /// # let env = Env::default();
+    /// # env.mock_all_auths();
+    /// # let admin = Address::generate(&env);
+    /// # let contract_id = env.register(DonationVault, DonationVaultArgs::__constructor(&admin));
+    /// # let client = DonationVaultClient::new(&env, &contract_id);
+    /// # let token_admin = Address::generate(&env);
+    /// # let sac = env.register_stellar_asset_contract_v2(token_admin.clone());
+    /// # let token_client = token::StellarAssetClient::new(&env, &sac.address());
+    /// # let donor = Address::generate(&env);
+    /// # let ngo = Address::generate(&env);
+    /// # let other = Address::generate(&env);
+    /// # token_client.mint(&donor, &1_000);
+    /// let stream_id = client.create_stream(&donor, &ngo, &sac.address(), &1_000, &10);
+    /// assert_eq!(client.ngo_stream_count(&ngo), 1);
+    /// client.transfer_stream(&stream_id, &other);
+    /// assert_eq!(client.ngo_stream_count(&ngo), 0);
+    /// assert_eq!(client.ngo_stream_count(&other), 1);
+    /// ```
+    pub fn ngo_stream_count(env: Env, ngo: Address) -> u64 {
+        let ngo_streams: Vec<u64> = env
+            .storage()
+            .persistent()
+            .get(&DataKey::NgoStreams(ngo))
+            .unwrap_or_else(|| Vec::new(&env));
+        u64::from(ngo_streams.len())
+    }
+
+    /// Lists the ids of an NGO's streams that are still live — `Active` or
+    /// `Paused` — skipping `Cancelled` and `Drained` ones (issue #440).
+    ///
+    /// Unlike `streams_by_ngo`, this pages over a filtered view: finished
+    /// streams never occupy a slot, so a caller enumerating an NGO's open
+    /// positions does not have to fetch and discard them. The contract
+    /// examines at most `MAX_STREAMS_BY_NGO` index positions per call and
+    /// returns at most `limit` ids (also clamped to `MAX_STREAMS_BY_NGO`);
+    /// `next` is the position to pass as `start` on the next call.
+    ///
+    /// Iteration is complete when `next` does not advance past the `start`
+    /// passed in — either because every position was examined or because
+    /// `limit` was zero. An empty `ids` with an advancing `next` only means
+    /// the scanned window held no live streams; keep paging. This is a
+    /// read-only view.
+    ///
+    /// # Examples
+    ///
+    /// ```rust,no_run
+    /// # use soroban_sdk::{testutils::Address as _, token, Address, Env};
+    /// # use donation_vault::{DonationVault, DonationVaultClient};
+    /// # let env = Env::default();
+    /// # env.mock_all_auths();
+    /// # let contract_id = env.register(DonationVault, ());
+    /// # let client = DonationVaultClient::new(&env, &contract_id);
+    /// # let admin = Address::generate(&env);
+    /// # let ngo = Address::generate(&env);
+    /// # client.init(&admin);
+    /// let page = client.active_streams_by_ngo(&ngo, &0, &20);
+    /// assert!(page.ids.len() <= 20);
+    /// // Page again from `page.next` until it stops advancing.
+    /// ```
+    pub fn active_streams_by_ngo(
+        env: Env,
+        ngo: Address,
+        start: u32,
+        limit: u32,
+    ) -> ActiveStreamsPage {
+        let ngo_streams: Vec<u64> = env
+            .storage()
+            .persistent()
+            .get(&DataKey::NgoStreams(ngo))
+            .unwrap_or_else(|| Vec::new(&env));
+        let total = ngo_streams.len();
+        if start >= total || limit == 0 {
+            return ActiveStreamsPage {
+                ids: Vec::new(&env),
+                next: start.min(total),
+            };
+        }
+
+        let target = limit.min(MAX_STREAMS_BY_NGO);
+        let window_end = start.saturating_add(MAX_STREAMS_BY_NGO).min(total);
+        let mut ids = Vec::new(&env);
+        let mut index = start;
+        while index < window_end && ids.len() < target {
+            let id = ngo_streams.get(index).unwrap();
+            index += 1;
+            if let Some(stream) = try_load_stream(&env, id) {
+                if matches!(stream.status, StreamStatus::Active | StreamStatus::Paused) {
+                    ids.push_back(id);
+                }
+            }
+        }
+
+        ActiveStreamsPage { ids, next: index }
     }
 
     /// Reads back the number of streams ever created — the exclusive upper
@@ -1719,6 +2149,7 @@ impl DonationVault {
     }
 
     /// Read-only lookup of how much a stream has accrued to the NGO so far.
+    /// A paused stream reports `0`: no time passes for it until it resumes.
     ///
     /// # Examples
     ///
@@ -1741,15 +2172,16 @@ impl DonationVault {
     /// env.ledger().with_mut(|l| l.timestamp += 50);
     ///
     /// assert_eq!(client.pending_accrual(&stream_id), 500);
-    /// // Balance is untouched — pending_accrual doesn't pay out.
+    /// // Balance is untouched ΓÇö pending_accrual doesn't pay out.
     /// assert_eq!(client.get_stream(&stream_id).balance, 1_000);
     /// ```
     pub fn pending_accrual(env: Env, stream_id: u64) -> Result<i128, Error> {
-        let stream: Stream = env
-            .storage()
-            .persistent()
-            .get(&DataKey::Stream(stream_id))
-            .ok_or(Error::StreamNotFound)?;
+        let stream = load_stream(&env, stream_id)?;
+
+        // Mirror `settle`: a paused stream accrues nothing.
+        if stream.status == StreamStatus::Paused {
+            return Ok(0);
+        }
 
         let now = env.ledger().timestamp();
         let elapsed = now.saturating_sub(accrual_base(&stream));
@@ -1761,7 +2193,7 @@ impl DonationVault {
     /// in one place. The stream's `balance` counts everything not yet paid
     /// out (including what's accrued but unwithdrawn) and `last_update` is
     /// when it was last settled, so this is `last_update` plus the seconds
-    /// `balance` takes at `rate`, rounded up — a partial final second counts
+    /// `balance` takes at `rate`, rounded up ΓÇö a partial final second counts
     /// as a whole one.
     ///
     /// Returns `None` when the stream will never deplete: a cancelled or
@@ -1795,11 +2227,7 @@ impl DonationVault {
     /// assert_eq!(client.depletion_time(&stream_id), None);
     /// ```
     pub fn depletion_time(env: Env, stream_id: u64) -> Result<Option<u64>, Error> {
-        let stream: Stream = env
-            .storage()
-            .persistent()
-            .get(&DataKey::Stream(stream_id))
-            .ok_or(Error::StreamNotFound)?;
+        let stream = load_stream(&env, stream_id)?;
 
         Ok(math::seconds_to_deplete(stream.rate, stream.balance)
             .and_then(|seconds| accrual_base(&stream).checked_add(seconds)))
@@ -1843,17 +2271,44 @@ impl DonationVault {
     /// assert_eq!(net, 475);  // 500 - 25
     /// ```
     pub fn pending_payout(env: Env, stream_id: u64) -> Result<(i128, i128), Error> {
-        let stream: Stream = env
-            .storage()
-            .persistent()
-            .get(&DataKey::Stream(stream_id))
-            .ok_or(Error::StreamNotFound)?;
+        let stream = load_stream(&env, stream_id)?;
 
-        let now = env.ledger().timestamp();
-        let elapsed = now.saturating_sub(accrual_base(&stream));
-        let gross = math::accrued(stream.rate, elapsed, stream.balance);
+        // Mirror `settle`: a paused stream accrues nothing.
+        let gross = if stream.status == StreamStatus::Paused {
+            0
+        } else {
+            let now = env.ledger().timestamp();
+            let elapsed = now.saturating_sub(accrual_base(&stream));
+            math::accrued(stream.rate, elapsed, stream.balance)
+        };
         let fee = compute_fee(&env, &stream.token, gross);
         Ok((gross - fee, fee))
+    }
+
+    /// Read-only combined view returning the stored stream, accrued amount,
+    /// net payout after fees, fee amount, and projected depletion timestamp in
+    /// one call.
+    pub fn stream_summary(env: Env, stream_id: u64) -> Result<StreamSummary, Error> {
+        let stream = load_stream(&env, stream_id)?;
+
+        let gross = if stream.status == StreamStatus::Paused {
+            0
+        } else {
+            let now = env.ledger().timestamp();
+            let elapsed = now.saturating_sub(accrual_base(&stream));
+            math::accrued(stream.rate, elapsed, stream.balance)
+        };
+        let pending_fee = compute_fee(&env, &stream.token, gross);
+        let depletion_time = math::seconds_to_deplete(stream.rate, stream.balance)
+            .and_then(|seconds| accrual_base(&stream).checked_add(seconds));
+
+        Ok(StreamSummary {
+            stream,
+            pending_accrual: gross,
+            pending_payout: gross - pending_fee,
+            pending_fee,
+            depletion_time,
+        })
     }
 
     /// Read-only view of the amount a `cancel_stream` would refund the donor
@@ -1899,11 +2354,7 @@ impl DonationVault {
     /// assert_eq!(client.pending_refund(&stream_id), 800);
     /// ```
     pub fn pending_refund(env: Env, stream_id: u64) -> Result<i128, Error> {
-        let stream: Stream = env
-            .storage()
-            .persistent()
-            .get(&DataKey::Stream(stream_id))
-            .ok_or(Error::StreamNotFound)?;
+        let stream = load_stream(&env, stream_id)?;
 
         // Mirror `settle`'s accrual rules so this matches what `cancel_stream`
         // would actually refund: a paused stream accrues nothing, and a
@@ -1941,13 +2392,10 @@ impl DonationVault {
     /// let stream_id = client.create_stream(&donor, &ngo, &sac.address(), &1_000, &10);
     ///
     /// // Anyone can keep the stream's storage alive, no auth required.
-    /// client.extend_stream(&stream_id);
+    /// client.bump_stream_ttl(&stream_id);
     /// ```
-    pub fn extend_stream(env: Env, stream_id: u64) -> Result<(), Error> {
-        if !env.storage().persistent().has(&DataKey::Stream(stream_id)) {
-            return Err(Error::StreamNotFound);
-        }
-        extend_stream_ttl(&env, stream_id);
+    pub fn bump_stream_ttl(env: Env, stream_id: u64) -> Result<(), Error> {
+        load_stream(&env, stream_id)?;
         Ok(())
     }
 
@@ -2041,7 +2489,8 @@ impl DonationVault {
     /// Reads back all admin-set configuration and contract state parameters in one call:
     /// `paused`, `treasury`, `fee_bps`, `min_deposit`, `max_streams_per_donor`,
     /// `max_rate`, `min_duration`, `registry`, `cancel_grace_ledgers`, `total_donated`,
-    /// `total_withdrawn`, `total_fees_collected`, `pending_admin`, and `renounced`.
+    /// `total_withdrawn`, `total_fees_collected`, `pending_admin`, `renounced`, and
+    /// `max_deposit_per_stream`.
     pub fn get_config(env: Env) -> Config {
         Config {
             paused: env
@@ -2090,6 +2539,7 @@ impl DonationVault {
                 .instance()
                 .get(&DataKey::AdminRenounced)
                 .unwrap_or(false),
+            max_deposit_per_stream: max_deposit_per_stream_cap(&env),
         }
     }
 
@@ -2257,6 +2707,14 @@ impl DonationVault {
         MAX_FEE_BPS
     }
 
+    /// Returns the maximum stream memo length, in bytes.
+    ///
+    /// This is exposed on-chain so clients and forms can validate memo lengths
+    /// against the contract's cap without hard-coding `MAX_MEMO_BYTES`.
+    pub fn max_memo_len(_env: Env) -> u32 {
+        MAX_MEMO_BYTES
+    }
+
     /// Sets a per-token protocol fee override, in basis points (issue
     /// #200). `pay_ngo` uses this instead of the global `fee_bps` for any
     /// payout in `token`, falling back to the global default for every
@@ -2375,6 +2833,62 @@ impl DonationVault {
     /// ```
     pub fn token_fee_bps(env: Env, token: Address) -> u32 {
         effective_fee_bps(&env, &token)
+    }
+
+    /// Reports whether `token` has a per-token fee override configured.
+    ///
+    /// Returns `true` when `set_token_fee_bps` has been called for `token`
+    /// and `clear_token_fee_bps` has not removed it yet, including when the
+    /// override is zero. Returns `false` when `token_fee_bps` is falling back
+    /// to the global default.
+    ///
+    /// # Examples
+    ///
+    /// ```rust,no_run
+    /// # use soroban_sdk::{testutils::Address as _, Address, Env};
+    /// # use donation_vault::{DonationVault, DonationVaultClient};
+    /// # let env = Env::default();
+    /// # env.mock_all_auths();
+    /// # let contract_id = env.register(DonationVault, ());
+    /// # let client = DonationVaultClient::new(&env, &contract_id);
+    /// # let admin = Address::generate(&env);
+    /// # client.init(&admin);
+    /// let token = Address::generate(&env);
+    /// assert!(!client.has_token_fee_override(&token));
+    /// ```
+    pub fn has_token_fee_override(env: Env, token: Address) -> bool {
+        env.storage().persistent().has(&DataKey::TokenFeeBps(token))
+    }
+
+    /// Returns the batch and page caps enforced by the vault.
+    ///
+    /// Exposes the limits that batch and paginated entry points apply so
+    /// clients do not have to hard-code them:
+    ///
+    /// - `max_batch_get_streams`: `MAX_BATCH_GET_STREAMS` (`get_streams`)
+    /// - `max_batch_withdraw_streams`: `MAX_BATCH_WITHDRAW_STREAMS` (`withdraw_batch`)
+    /// - `max_batch_cancel_streams`: `MAX_BATCH_CANCEL_STREAMS` (`cancel_streams`)
+    /// - `max_streams_by_ngo`: `MAX_STREAMS_BY_NGO` (`streams_by_ngo` and `active_streams_by_ngo`)
+    ///
+    /// # Examples
+    ///
+    /// ```rust,no_run
+    /// # use soroban_sdk::{testutils::Address as _, Address, Env};
+    /// # use donation_vault::{DonationVault, DonationVaultClient};
+    /// # let env = Env::default();
+    /// # env.mock_all_auths();
+    /// # let contract_id = env.register(DonationVault, ());
+    /// # let client = DonationVaultClient::new(&env, &contract_id);
+    /// let limits = client.batch_limits();
+    /// assert_eq!(limits.max_batch_withdraw_streams, 20);
+    /// ```
+    pub fn batch_limits(_env: Env) -> BatchLimits {
+        BatchLimits {
+            max_batch_get_streams: MAX_BATCH_GET_STREAMS,
+            max_batch_withdraw_streams: MAX_BATCH_WITHDRAW_STREAMS,
+            max_batch_cancel_streams: MAX_BATCH_CANCEL_STREAMS,
+            max_streams_by_ngo: MAX_STREAMS_BY_NGO,
+        }
     }
 
     /// Returns the configured token allowlist for frontend token pickers.
@@ -2576,6 +3090,120 @@ impl DonationVault {
         max_rate_cap(&env)
     }
 
+    /// Sets an optional ceiling on how large a single stream's balance may
+    /// be, in token units. Admin-gated. `create_stream` rejects an initial
+    /// deposit above it, and `top_up` rejects any top-up whose amount would
+    /// push the post-settlement balance above it, both with
+    /// `Error::DepositTooHigh`.
+    ///
+    /// This is off by default: until an admin calls it, stream balances are
+    /// uncapped. Setting a ceiling lets an operator limit exposure during
+    /// an early launch without preventing ordinary-sized donations.
+    /// `max_deposit` must be positive; to remove the ceiling use
+    /// `clear_max_deposit_per_stream`.
+    ///
+    /// # Examples
+    ///
+    /// ```rust,no_run
+    /// # use soroban_sdk::{testutils::Address as _, Address, Env};
+    /// # use donation_vault::{DonationVault, DonationVaultArgs, DonationVaultClient};
+    /// # let env = Env::default();
+    /// # env.mock_all_auths();
+    /// # let contract_id = env.register(DonationVault, DonationVaultArgs::__constructor(&Address::generate(&env)));
+    /// # let client = DonationVaultClient::new(&env, &contract_id);
+    /// client.set_max_deposit_per_stream(&10_000);
+    /// assert_eq!(client.max_deposit_per_stream(), Some(10_000));
+    /// ```
+    pub fn set_max_deposit_per_stream(env: Env, max_deposit: i128) -> Result<(), Error> {
+        require_admin(&env)?;
+        if max_deposit <= 0 {
+            return Err(Error::InvalidAmount);
+        }
+        env.storage()
+            .instance()
+            .set(&DataKey::MaxDepositPerStream, &max_deposit);
+        extend_instance_ttl(&env);
+
+        MaxDepositPerStreamSetEvent { max_deposit }.publish(&env);
+
+        Ok(())
+    }
+
+    /// Removes the per-stream deposit ceiling so `create_stream` and `top_up`
+    /// accept any positive amount. Admin-gated. Emits a `maxdepclr` event.
+    ///
+    /// If no ceiling was set this is a clean no-op returning `Ok(())`.
+    pub fn clear_max_deposit_per_stream(env: Env) -> Result<(), Error> {
+        require_admin(&env)?;
+        env.storage()
+            .instance()
+            .remove(&DataKey::MaxDepositPerStream);
+        extend_instance_ttl(&env);
+
+        MaxDepositPerStreamClearedEvent { data: () }.publish(&env);
+
+        Ok(())
+    }
+
+    /// Reads back the configured maximum balance per stream, if any. `None`
+    /// until an admin sets one. See `set_max_deposit_per_stream`.
+    pub fn max_deposit_per_stream(env: Env) -> Option<i128> {
+        max_deposit_per_stream_cap(&env)
+    }
+
+    /// Sets the maximum total committed balance the vault may hold for
+    /// `token`. Admin-gated. Emits a `tokcapset` event.
+    ///
+    /// `create_stream` and `top_up` reject deposits that would push
+    /// `committed_balance(token)` above `cap` with `Error::TokenCapExceeded`.
+    /// Lowering the cap below the current committed balance is allowed:
+    /// existing streams continue normally, while new deposits and top-ups are
+    /// rejected until withdrawals or cancellations bring committed balance
+    /// back below the cap. See issue #437.
+    pub fn set_token_cap(env: Env, token: Address, cap: i128) -> Result<(), Error> {
+        require_admin(&env)?;
+        if cap <= 0 {
+            return Err(Error::InvalidAmount);
+        }
+        let key = DataKey::TokenCap(token.clone());
+        env.storage().persistent().set(&key, &cap);
+        env.storage().persistent().extend_ttl(
+            &key,
+            INSTANCE_LIFETIME_THRESHOLD,
+            INSTANCE_BUMP_AMOUNT,
+        );
+        extend_instance_ttl(&env);
+
+        TokenCapSetEvent { token, cap }.publish(&env);
+
+        Ok(())
+    }
+
+    /// Removes the total deposit cap for `token` so committed balance is
+    /// uncapped. Admin-gated. Emits a `tokcapclr` event.
+    ///
+    /// If no cap was set for `token`, this is a clean no-op returning `Ok(())`
+    /// without modifying storage or emitting an event.
+    pub fn clear_token_cap(env: Env, token: Address) -> Result<(), Error> {
+        require_admin(&env)?;
+        let key = DataKey::TokenCap(token.clone());
+        if !env.storage().persistent().has(&key) {
+            return Ok(());
+        }
+        env.storage().persistent().remove(&key);
+        extend_instance_ttl(&env);
+
+        TokenCapClearedEvent { token, data: () }.publish(&env);
+
+        Ok(())
+    }
+
+    /// Reads back the configured maximum total committed balance for `token`,
+    /// if any. `None` means no cap is enforced. See `set_token_cap`.
+    pub fn token_cap(env: Env, token: Address) -> Option<i128> {
+        token_cap_limit(&env, &token)
+    }
+
     /// Sets the shortest allowed time to depletion, in seconds. Admin-gated.
     /// `create_stream` and `modify_rate` reject a stream whose deposit would
     /// drain in fewer than this many seconds with `Error::StreamTooShort`.
@@ -2622,6 +3250,11 @@ impl DonationVault {
     /// Sets the NGO registry contract used to verify NGOs before a stream
     /// is opened. Admin-gated.
     ///
+    /// The candidate is probed with `ngo_count` before being stored, so a
+    /// plain account, the vault itself, or an unrelated contract is rejected
+    /// with `Error::InvalidRegistry` and the previous registry is left
+    /// untouched.
+    ///
     /// To clear an existing registry, use `clear_registry`.
     ///
     /// # Examples
@@ -2641,10 +3274,25 @@ impl DonationVault {
     /// ```
     pub fn set_registry(env: Env, registry: Address) -> Result<(), Error> {
         require_admin(&env)?;
+        let previous_registry = env.storage().instance().get(&DataKey::Registry);
+
+        // Probe the candidate with a harmless registry read before storing
+        // it. A plain account, the vault itself, or an unrelated contract
+        // does not answer `ngo_count`, so it is rejected here instead of
+        // being stored and failing every NGO verification afterwards.
+        NgoRegistryClient::new(&env, &registry)
+            .try_ngo_count()
+            .map_err(|_| Error::InvalidRegistry)?
+            .map_err(|_| Error::InvalidRegistry)?;
+
         env.storage().instance().set(&DataKey::Registry, &registry);
         extend_instance_ttl(&env);
 
-        RegistrySetEvent { registry }.publish(&env);
+        RegistrySetEvent {
+            registry,
+            previous_registry,
+        }
+        .publish(&env);
 
         Ok(())
     }
@@ -2655,7 +3303,7 @@ impl DonationVault {
     /// # Trade-off
     ///
     /// Clearing the registry turns off NGO verification for all new streams opened
-    /// while the registry is unset — any recipient address (as long as it differs from
+    /// while the registry is unset ΓÇö any recipient address (as long as it differs from
     /// the donor) will be accepted. Use `set_registry` to configure a new registry.
     ///
     /// If no registry was set, this is an idempotent no-op (mirroring `clear_treasury`),
@@ -2771,6 +3419,53 @@ impl DonationVault {
             .get(&DataKey::NgoPayoutAddress(ngo))
     }
 
+    /// Previews a new stream before it is created: how long `deposit` will
+    /// last at `rate`, the fee in basis points that applies to `token`, and
+    /// the first validation error `create_stream` would return for those
+    /// parameters.
+    ///
+    /// This is a read-only view: it never pulls funds, writes storage, or
+    /// requires auth. It reuses the same token/deposit/rate and configured
+    /// limit checks as `create_stream`, so a non-`None` `error` is exactly
+    /// what the real call would fail with for those inputs. Donor-, NGO-,
+    /// auth- and registry-specific checks are outside the preview because
+    /// they depend on arguments this view does not take.
+    ///
+    /// # Examples
+    ///
+    /// ```rust,no_run
+    /// # use soroban_sdk::{testutils::Address as _, Address, Env};
+    /// # use donation_vault::{DonationVault, DonationVaultClient};
+    /// # let env = Env::default();
+    /// # env.mock_all_auths();
+    /// # let contract_id = env.register(DonationVault, ());
+    /// # let client = DonationVaultClient::new(&env, &contract_id);
+    /// let token = Address::generate(&env);
+    /// let preview = client.preview_stream(&token, &1_000, &10);
+    /// assert_eq!(preview.duration, Some(100));
+    /// assert_eq!(preview.error, None);
+    /// ```
+    pub fn preview_stream(env: Env, token: Address, deposit: i128, rate: i128) -> StreamPreview {
+        let fee_bps = effective_fee_bps(&env, &token);
+        let duration = if deposit > 0 {
+            math::seconds_to_deplete(rate, deposit)
+        } else {
+            None
+        };
+
+        let error = require_not_paused(&env)
+            .err()
+            .or_else(|| validate_stream_token_and_amount(&env, &token, deposit, rate).err())
+            .or_else(|| validate_stream_config_limits(&env, &token, deposit, rate).err())
+            .map(|error| error as u32);
+
+        StreamPreview {
+            duration,
+            fee_bps,
+            error,
+        }
+    }
+
     /// Opens a new stream: pulls `deposit` of `token` from the donor into the
     /// vault, to be released to the NGO at `rate` per second on withdrawal.
     /// `donor` and `ngo` must be distinct addresses, and neither `ngo` nor
@@ -2798,13 +3493,13 @@ impl DonationVault {
     /// let stream_id = client.create_stream(&donor, &ngo, &sac.address(), &1_000, &10);
     /// assert_eq!(client.get_stream(&stream_id).balance, 1_000);
     ///
-    /// // A stream needs two distinct parties — the vault refuses to pay a
+    /// // A stream needs two distinct parties ΓÇö the vault refuses to pay a
     /// // donor back their own deposit.
     /// let result = client.try_create_stream(&donor, &donor, &sac.address(), &1_000, &10);
     /// assert_eq!(result, Err(Ok(Error::SelfStream)));
     /// ```
     ///
-    /// Begins accruing immediately, at the current ledger time — equivalent to
+    /// Begins accruing immediately, at the current ledger time ΓÇö equivalent to
     /// `create_stream_with_start` with `start` equal to now. Use
     /// `create_stream_with_start` instead to hold a stream behind a cliff
     /// (issue #337).
@@ -2817,6 +3512,7 @@ impl DonationVault {
         rate: i128,
     ) -> Result<u64, Error> {
         let memo = Bytes::new(&env);
+
         create_stream_inner(env, donor, ngo, token, deposit, rate, None, memo)
     }
 
@@ -2831,8 +3527,8 @@ impl DonationVault {
     /// rather than from creation. Cancelling before `start` refunds the whole
     /// deposit, because nothing has accrued.
     ///
-    /// `start` may be at or before the current ledger time — the stream then
-    /// behaves exactly like `create_stream` — but not more than
+    /// `start` may be at or before the current ledger time ΓÇö the stream then
+    /// behaves exactly like `create_stream` ΓÇö but not more than
     /// `MAX_START_DELAY_SECONDS` (one year) ahead of it; a further timestamp is
     /// rejected with `Error::StartTooFar` so a mistyped cliff can't strand the
     /// deposit. Every other check in `create_stream` applies unchanged.
@@ -2877,12 +3573,13 @@ impl DonationVault {
         start: u64,
     ) -> Result<u64, Error> {
         let memo = Bytes::new(&env);
+
         create_stream_inner(env, donor, ngo, token, deposit, rate, Some(start), memo)
     }
 
     /// Creates a stream that begins accruing immediately, tagged with an
     /// optional `memo` (issue #341). Use this to attach a short label to a
-    /// stream — a campaign id, an invoice reference — that callers can read
+    /// stream ΓÇö a campaign id, an invoice reference ΓÇö that callers can read
     /// back from `get_stream` and from the `created` event.
     ///
     /// The memo is capped at `MAX_MEMO_BYTES` (32) bytes; a longer one is
@@ -2927,27 +3624,21 @@ impl DonationVault {
 
     /// Pauses a stream after settling all accrued funds. The balance and rate
     /// are retained, while the stream no longer accrues until resumed.
+    ///
+    /// Fails with `StreamCancelled` for a cancelled stream, `StreamAlreadyPaused`
+    /// for a paused one, `StreamDrained` for one that already paid out in full,
+    /// and `StreamEmpty` for one with a zero balance that is none of those.
     pub fn pause_stream(env: Env, stream_id: u64) -> Result<i128, Error> {
         require_not_paused(&env)?;
-        let key = DataKey::Stream(stream_id);
-        let mut stream: Stream = env
-            .storage()
-            .persistent()
-            .get(&key)
-            .ok_or(Error::StreamNotFound)?;
-
-        stream.donor.require_auth();
-        if stream.cancelled {
-            return Err(Error::StreamCancelled);
-        }
+        let mut stream = require_stream_donor(&env, stream_id)?;
         if stream.status == StreamStatus::Paused {
             return Err(Error::StreamAlreadyPaused);
         }
         if stream.status == StreamStatus::Drained {
-            return Err(Error::StreamCancelled);
+            return Err(Error::StreamDrained);
         }
         if stream.balance == 0 {
-            return Err(Error::StreamCancelled);
+            return Err(Error::StreamEmpty);
         }
 
         let now = env.ledger().timestamp();
@@ -2957,28 +3648,78 @@ impl DonationVault {
         } else {
             stream.status = StreamStatus::Paused;
         }
-        env.storage().persistent().set(&key, &stream);
+        save_stream(&env, stream_id, &stream);
         extend_instance_ttl(&env);
-        extend_stream_ttl(&env, stream_id);
 
         PausedStreamEvent { stream_id, settled }.publish(&env);
         Ok(settled)
     }
 
+    /// Replaces the donor's tag on an existing stream (issue #441). Donor-auth
+    /// gated. Accepts any memo up to `MAX_MEMO_BYTES`, including an empty one
+    /// to clear the tag, and rejects a cancelled stream with
+    /// `Error::StreamCancelled`. Publishes the old and new memo on the
+    /// `memoset` event. Re-setting the current memo is a no-op (no event).
+    ///
+    /// # Examples
+    ///
+    /// ```rust,no_run
+    /// # use soroban_sdk::{testutils::Address as _, token, Address, Bytes, Env};
+    /// # use donation_vault::{DonationVault, DonationVaultClient};
+    /// # let env = Env::default();
+    /// # env.mock_all_auths();
+    /// # let contract_id = env.register(DonationVault, ());
+    /// # let client = DonationVaultClient::new(&env, &contract_id);
+    /// # let admin = Address::generate(&env);
+    /// # client.init(&admin);
+    /// # let token_admin = Address::generate(&env);
+    /// # let sac = env.register_stellar_asset_contract_v2(token_admin.clone());
+    /// # let token_client = token::StellarAssetClient::new(&env, &sac.address());
+    /// # let donor = Address::generate(&env);
+    /// # let ngo = Address::generate(&env);
+    /// # token_client.mint(&donor, &1_000);
+    /// let memo = Bytes::from_array(&env, b"campaign-42");
+    /// let stream_id =
+    ///     client.create_stream_with_memo(&donor, &ngo, &sac.address(), &1_000, &10, &memo);
+    ///
+    /// let renamed = Bytes::from_array(&env, b"campaign-43");
+    /// client.set_memo(&stream_id, &renamed);
+    /// assert_eq!(client.get_stream(&stream_id).memo, renamed);
+    /// ```
+    pub fn set_memo(env: Env, stream_id: u64, memo: Bytes) -> Result<(), Error> {
+        let mut stream = require_stream_donor(&env, stream_id)?;
+
+        // Same cap as the create entry points (issue #341): reject a memo
+        // past `MAX_MEMO_BYTES` rather than store only part of it.
+        if memo.len() > MAX_MEMO_BYTES {
+            return Err(Error::MemoTooLong);
+        }
+
+        // A no-op update must not rewrite the stream or emit `memoset`;
+        // indexers would otherwise record a change that never happened.
+        if stream.memo == memo {
+            return Ok(());
+        }
+
+        let old_memo = stream.memo.clone();
+        stream.memo = memo.clone();
+        save_stream(&env, stream_id, &stream);
+        extend_instance_ttl(&env);
+
+        MemoSetEvent {
+            stream_id,
+            old_memo,
+            new_memo: memo,
+        }
+        .publish(&env);
+
+        Ok(())
+    }
+
     /// Resumes a paused stream. No time elapsed while paused is added to accrual.
     pub fn resume_stream(env: Env, stream_id: u64) -> Result<(), Error> {
         require_not_paused(&env)?;
-        let key = DataKey::Stream(stream_id);
-        let mut stream: Stream = env
-            .storage()
-            .persistent()
-            .get(&key)
-            .ok_or(Error::StreamNotFound)?;
-
-        stream.donor.require_auth();
-        if stream.cancelled {
-            return Err(Error::StreamCancelled);
-        }
+        let mut stream = require_stream_donor(&env, stream_id)?;
         if stream.status != StreamStatus::Paused {
             return Err(Error::StreamNotPaused);
         }
@@ -2990,9 +3731,8 @@ impl DonationVault {
 
         stream.status = StreamStatus::Active;
         stream.last_update = env.ledger().timestamp();
-        env.storage().persistent().set(&key, &stream);
+        save_stream(&env, stream_id, &stream);
         extend_instance_ttl(&env);
-        extend_stream_ttl(&env, stream_id);
 
         ResumedStreamEvent { stream_id }.publish(&env);
         Ok(())
@@ -3037,12 +3777,7 @@ impl DonationVault {
     pub fn withdraw(env: Env, stream_id: u64) -> Result<i128, Error> {
         require_not_paused(&env)?;
 
-        let key = DataKey::Stream(stream_id);
-        let mut stream: Stream = env
-            .storage()
-            .persistent()
-            .get(&key)
-            .ok_or(Error::StreamNotFound)?;
+        let mut stream = load_stream(&env, stream_id)?;
 
         stream.ngo.require_auth();
 
@@ -3058,24 +3793,27 @@ impl DonationVault {
             return Err(Error::NothingToWithdraw);
         }
 
-        record_payout(&mut stream, accrued)?;
+        record_payout(&env, &mut stream, accrued)?;
         stream.last_update = now;
         let drained = stream.balance == 0;
         if drained {
             stream.status = StreamStatus::Drained;
         }
-        env.storage().persistent().set(&key, &stream);
+        save_stream(&env, stream_id, &stream);
         extend_instance_ttl(&env);
-        extend_stream_ttl(&env, stream_id);
 
         // The accrued amount is leaving the vault, so it no longer counts
         // against the token's committed balance (issue #346).
         add_committed(&env, &stream.token, -accrued)?;
 
+        // Keep the lifetime outflow totals in step with the payout, matching
+        // the shared settle path used by the other entry points.
+        let fee = compute_fee(&env, &stream.token, accrued);
+        record_outflow_totals(&env, accrued, fee)?;
+
         let token_client = token::Client::new(&env, &stream.token);
         let payout = payout_destination(&env, &stream.ngo);
         let net = pay_ngo(&env, &token_client, &payout, accrued);
-        let fee = fee_from_payout(accrued, net)?;
 
         WithdrawnEvent {
             stream_id,
@@ -3180,12 +3918,7 @@ impl DonationVault {
         let mut total_accrued: i128 = 0;
 
         for stream_id in stream_ids.iter() {
-            let key = DataKey::Stream(stream_id);
-            let mut stream: Stream = env
-                .storage()
-                .persistent()
-                .get(&key)
-                .ok_or(Error::StreamNotFound)?;
+            let mut stream = load_stream(&env, stream_id)?;
 
             if stream.status == StreamStatus::Paused {
                 return Err(Error::StreamPaused);
@@ -3224,14 +3957,13 @@ impl DonationVault {
                 continue;
             }
 
-            record_payout(&mut stream, accrued)?;
+            record_payout(&env, &mut stream, accrued)?;
             stream.last_update = now;
             if stream.balance == 0 {
                 stream.status = StreamStatus::Drained;
                 drained_totals.set(stream_id, stream.withdrawn);
             }
-            env.storage().persistent().set(&key, &stream);
-            extend_stream_ttl(&env, stream_id);
+            save_stream(&env, stream_id, &stream);
 
             // Accumulate net amounts per token
             let net_total = net_payouts.get(stream.token.clone()).unwrap_or(0);
@@ -3476,21 +4208,16 @@ impl DonationVault {
     /// let refund = client.cancel_stream(&stream_id);
     /// assert_eq!(refund, 800);
     /// assert_eq!(client.get_stream(&stream_id).balance, 0);
-    /// assert!(client.get_stream(&stream_id).cancelled);
+    /// assert!(client.get_stream(&stream_id).is_cancelled());
     /// ```
     pub fn cancel_stream(env: Env, stream_id: u64) -> Result<i128, Error> {
-        let key = DataKey::Stream(stream_id);
-        let stream: Stream = env
-            .storage()
-            .persistent()
-            .get(&key)
-            .ok_or(Error::StreamNotFound)?;
+        let stream = load_stream(&env, stream_id)?;
 
         stream.donor.require_auth();
 
         // Return early if the stream is already cancelled to avoid rewriting storage
-        if stream.cancelled {
-            return Err(Error::StreamCancelled);
+        if stream.is_cancelled() {
+            return Err(Error::StreamAlreadyCancelled);
         }
 
         let now = env.ledger().timestamp();
@@ -3507,11 +4234,14 @@ impl DonationVault {
     /// Permanently declines a stream with the current NGO's authorization.
     /// Pays accrued funds to the NGO's payout address and refunds the
     /// remaining balance to the donor. Returns the refund amount.
+    ///
+    /// Fails with `Error::StreamCancelled` if the stream is already closed
+    /// and with `Error::ContractPaused` while the vault is paused.
     pub fn decline_stream(env: Env, stream_id: u64) -> Result<i128, Error> {
         require_not_paused(&env)?;
-        let stream = Self::get_stream(env.clone(), stream_id)?;
+        let stream = load_stream(&env, stream_id)?;
         stream.ngo.require_auth();
-        if stream.cancelled {
+        if stream.is_cancelled() {
             return Err(Error::StreamCancelled);
         }
 
@@ -3554,7 +4284,7 @@ impl DonationVault {
     /// Returns `Error::BatchLimitExceeded` if more than
     /// `MAX_BATCH_CANCEL_STREAMS` ids are provided, `Error::DuplicateStreamId`
     /// if the same id appears twice, `Error::StreamNotFound` for an unknown id,
-    /// `Error::StreamCancelled` for a stream already closed out, and
+    /// `Error::StreamAlreadyCancelled` for a stream already closed out, and
     /// `Error::NotStreamOwner` if any stream belongs to a different donor.
     ///
     /// Returns the refund for each input stream, in the same order as
@@ -3617,11 +4347,7 @@ impl DonationVault {
         let mut donor: Option<Address> = None;
         let mut streams: Vec<Stream> = Vec::new(&env);
         for stream_id in stream_ids.iter() {
-            let stream: Stream = env
-                .storage()
-                .persistent()
-                .get(&DataKey::Stream(stream_id))
-                .ok_or(Error::StreamNotFound)?;
+            let stream = load_stream(&env, stream_id)?;
 
             match &donor {
                 None => donor = Some(stream.donor.clone()),
@@ -3629,8 +4355,8 @@ impl DonationVault {
                 Some(_) => {}
             }
 
-            if stream.cancelled {
-                return Err(Error::StreamCancelled);
+            if stream.is_cancelled() {
+                return Err(Error::StreamAlreadyCancelled);
             }
 
             streams.push_back(stream);
@@ -3669,7 +4395,7 @@ impl DonationVault {
     /// Admin-only emergency escape hatch for a paused vault (issue #199).
     ///
     /// Unlike `cancel_stream`, this does not settle any accrued amount to
-    /// the NGO first — a pause is an incident response, not a normal
+    /// the NGO first ΓÇö a pause is an incident response, not a normal
     /// wind-down, and the point is to get the donor's funds out with as
     /// little contract logic in the way as possible. The full remaining
     /// `balance` refunds to the donor, and the stream is marked cancelled
@@ -3709,7 +4435,7 @@ impl DonationVault {
     /// let refund = client.rescue_stream(&stream_id);
     /// assert_eq!(refund, 1_000);
     /// assert_eq!(client.get_stream(&stream_id).balance, 0);
-    /// assert!(client.get_stream(&stream_id).cancelled);
+    /// assert!(client.get_stream(&stream_id).is_cancelled());
     /// ```
     pub fn rescue_stream(env: Env, stream_id: u64) -> Result<i128, Error> {
         require_admin(&env)?;
@@ -3723,19 +4449,15 @@ impl DonationVault {
             return Err(Error::NotPaused);
         }
 
-        let key = DataKey::Stream(stream_id);
-        let mut stream: Stream = env
-            .storage()
-            .persistent()
-            .get(&key)
-            .ok_or(Error::StreamNotFound)?;
+        let mut stream = load_stream(&env, stream_id)?;
 
-        if stream.cancelled {
-            return Err(Error::StreamCancelled);
+        if stream.is_cancelled() {
+            return Err(Error::StreamAlreadyCancelled);
         }
 
         let refund = stream.balance;
         if refund > 0 {
+            update_donor_totals(&env, &stream.donor, &stream.token, -refund, 0)?;
             // The refunded remainder is no longer held for the stream, so it
             // leaves the token's committed balance (issue #346).
             add_committed(&env, &stream.token, -refund)?;
@@ -3746,10 +4468,9 @@ impl DonationVault {
         let now = env.ledger().timestamp();
         stream.balance = 0;
         stream.rate = 0;
-        stream.cancelled = true;
         stream.last_update = now;
         stream.status = StreamStatus::Cancelled;
-        env.storage().persistent().set(&key, &stream);
+        save_stream(&env, stream_id, &stream);
         extend_instance_ttl(&env);
         let grace_ledgers = env
             .storage()
@@ -3811,18 +4532,7 @@ impl DonationVault {
             return Err(Error::DepositTooLow);
         }
 
-        let key = DataKey::Stream(stream_id);
-        let mut stream: Stream = env
-            .storage()
-            .persistent()
-            .get(&key)
-            .ok_or(Error::StreamNotFound)?;
-
-        stream.donor.require_auth();
-
-        if stream.cancelled {
-            return Err(Error::StreamCancelled);
-        }
+        let mut stream = require_stream_donor(&env, stream_id)?;
 
         // Re-check that the NGO is still verified in the registry before
         // settling, updating state, or transferring new funds.
@@ -3832,6 +4542,24 @@ impl DonationVault {
 
         let now = env.ledger().timestamp();
         let settled = settle_core(&env, &mut stream, now)?;
+        update_donor_totals(&env, &stream.donor, &stream.token, amount, 0)?;
+
+        // Optional per-stream deposit ceiling: reject the top-up if it would
+        // push the stream's post-settlement balance above the configured cap.
+        if let Some(max_dep) = max_deposit_per_stream_cap(&env) {
+            let new_balance = stream
+                .balance
+                .checked_add(amount)
+                .ok_or(Error::ArithmeticOverflow)?;
+            if new_balance > max_dep {
+                return Err(Error::DepositTooHigh);
+            }
+        }
+
+        // Optional per-token total deposit cap (issue #437): reject the top-up
+        // if it would push the token's post-settlement committed balance above
+        // the configured cap.
+        check_token_cap(&env, &stream.token, amount)?;
 
         // Update state before the external token transfer
         stream.balance = stream
@@ -3856,9 +4584,8 @@ impl DonationVault {
         env.storage()
             .instance()
             .set(&DataKey::TotalDonated, &next_total);
-        env.storage().persistent().set(&key, &stream);
+        save_stream(&env, stream_id, &stream);
         extend_instance_ttl(&env);
-        extend_stream_ttl(&env, stream_id);
 
         // The top-up joins this stream's share of the token's committed
         // balance before it is pulled in (issue #346).
@@ -3877,11 +4604,63 @@ impl DonationVault {
         Ok(())
     }
 
+    /// Return unspent balance to the donor while keeping the stream active.
+    /// Accrued funds are paid to the NGO before the reduction is applied.
+    ///
+    /// Returns `StreamNotActive` if settlement leaves the stream inactive and
+    /// `AmountTooLarge` if `amount` is at or above the settled balance. See
+    /// README for the full error set.
+    pub fn reduce_balance(env: Env, stream_id: u64, amount: i128) -> Result<(), Error> {
+        require_not_paused(&env)?;
+        if amount <= 0 {
+            return Err(Error::InvalidAmount);
+        }
+
+        let mut stream = require_stream_donor(&env, stream_id)?;
+        if stream.status == StreamStatus::Paused {
+            return Err(Error::StreamPaused);
+        }
+
+        let now = env.ledger().timestamp();
+        settle_core(&env, &mut stream, now)?;
+        if stream.status != StreamStatus::Active {
+            return Err(Error::StreamNotActive);
+        }
+        if amount >= stream.balance {
+            return Err(Error::AmountTooLarge);
+        }
+        let remaining_balance = stream
+            .balance
+            .checked_sub(amount)
+            .ok_or(Error::ArithmeticOverflow)?;
+        if depletes_before_min_duration(remaining_balance, stream.rate, min_duration_seconds(&env))
+        {
+            return Err(Error::StreamTooShort);
+        }
+
+        stream.balance = remaining_balance;
+        stream.last_update = now;
+        save_stream(&env, stream_id, &stream);
+        extend_instance_ttl(&env);
+        update_donor_totals(&env, &stream.donor, &stream.token, -amount, 0)?;
+        add_committed(&env, &stream.token, -amount)?;
+
+        let token_client = token::Client::new(&env, &stream.token);
+        token_client.transfer(&env.current_contract_address(), &stream.donor, &amount);
+        BalanceReducedEvent {
+            stream_id,
+            amount,
+            remaining_balance,
+        }
+        .publish(&env);
+        Ok(())
+    }
+
     /// Changes the per-second accrual rate on an existing stream. Donor-auth-gated.
     /// Settles whatever has already accrued at the old rate first, so the new
-    /// rate only ever applies going forward — never retroactively. Fails
+    /// rate only ever applies going forward ΓÇö never retroactively. Fails
     /// with `Error::StreamCancelled` if `cancel_stream` has already closed
-    /// the stream out — otherwise this would quietly revive it.
+    /// the stream out ΓÇö otherwise this would quietly revive it.
     ///
     /// If an NGO registry is configured, a rate *increase* re-verifies the
     /// stream's NGO, the same check `top_up` and `transfer_stream` apply,
@@ -3927,26 +4706,15 @@ impl DonationVault {
             }
         }
 
-        let key = DataKey::Stream(stream_id);
-        let mut stream: Stream = env
-            .storage()
-            .persistent()
-            .get(&key)
-            .ok_or(Error::StreamNotFound)?;
-
-        stream.donor.require_auth();
+        let mut stream = require_stream_donor(&env, stream_id)?;
         let old_rate = stream.rate;
-
-        if stream.cancelled {
-            return Err(Error::StreamCancelled);
-        }
 
         if new_rate == stream.rate {
             return Ok(());
         }
 
-        // A rate increase sends more to the NGO, so — like `top_up` and
-        // `transfer_stream` — it requires the NGO to still be verified when
+        // A rate increase sends more to the NGO, so ΓÇö like `top_up` and
+        // `transfer_stream` ΓÇö it requires the NGO to still be verified when
         // a registry is configured. A decrease only reduces what flows to
         // the NGO, so it stays available even after a revocation.
         if new_rate > stream.rate {
@@ -3956,7 +4724,7 @@ impl DonationVault {
         // Optional minimum lifespan (issue #340): the stream must still last
         // at least `min_duration` seconds at the new rate. Checked against the
         // remaining balance before settling, so a rejection leaves the stream
-        // — and its funds — exactly as they were.
+        // ΓÇö and its funds ΓÇö exactly as they were.
         if depletes_before_min_duration(stream.balance, new_rate, min_duration_seconds(&env)) {
             return Err(Error::StreamTooShort);
         }
@@ -3965,9 +4733,8 @@ impl DonationVault {
         let settled = settle(&env, stream_id, &mut stream, now)?;
         stream.rate = new_rate;
 
-        env.storage().persistent().set(&key, &stream);
+        save_stream(&env, stream_id, &stream);
         extend_instance_ttl(&env);
-        extend_stream_ttl(&env, stream_id);
 
         RateModifiedEvent {
             stream_id,
@@ -3987,18 +4754,7 @@ impl DonationVault {
     pub fn transfer_stream(env: Env, stream_id: u64, new_ngo: Address) -> Result<(), Error> {
         require_not_paused(&env)?;
 
-        let key = DataKey::Stream(stream_id);
-        let mut stream: Stream = env
-            .storage()
-            .persistent()
-            .get(&key)
-            .ok_or(Error::StreamNotFound)?;
-
-        stream.donor.require_auth();
-
-        if stream.cancelled {
-            return Err(Error::StreamCancelled);
-        }
+        let mut stream = require_stream_donor(&env, stream_id)?;
 
         if new_ngo == stream.donor {
             return Err(Error::SelfStream);
@@ -4018,7 +4774,7 @@ impl DonationVault {
         }
         stream.ngo = new_ngo.clone();
 
-        env.storage().persistent().set(&key, &stream);
+        save_stream(&env, stream_id, &stream);
 
         let old_key = DataKey::NgoStreams(old_ngo.clone());
         if let Some(old_streams) = env.storage().persistent().get::<_, Vec<u64>>(&old_key) {
@@ -4044,7 +4800,6 @@ impl DonationVault {
             STREAM_BUMP_AMOUNT,
         );
         extend_instance_ttl(&env);
-        extend_stream_ttl(&env, stream_id);
 
         TransferStreamEvent {
             stream_id,
@@ -4076,7 +4831,7 @@ impl DonationVault {
     }
 
     /// Reads how much of `token` the vault holds *above* its committed
-    /// balance — the surplus `sweep_surplus` is allowed to move. A token sent
+    /// balance ΓÇö the surplus `sweep_surplus` is allowed to move. A token sent
     /// to the vault by mistake surfaces here. See issue #346.
     pub fn surplus(env: Env, token: Address) -> i128 {
         let held = token::Client::new(&env, &token).balance(&env.current_contract_address());
@@ -4190,45 +4945,58 @@ impl DonationVault {
     /// The vault's live balance of `token` is compared against the committed
     /// balance it holds on behalf of streams (`committed_balance`); `amount`
     /// may only cover the surplus above that, so a sweep can never dip into
-    /// funds belonging to streams. Admin-gated; emits a `sweep` event. Fails
-    /// with `NoTreasury` when no treasury is configured, with `InvalidAmount`
-    /// when `amount` is not positive, and with `SweepExceedsSurplus` when
-    /// `amount` exceeds the surplus.
+    /// funds belonging to streams. Admin-gated; emits a `sweep` event naming
+    /// the destination. Fails with `NoTreasury` when no treasury is
+    /// configured, with `InvalidAmount` when `amount` is not positive, with
+    /// `InvalidSweepDestination` when the treasury is the vault itself, and
+    /// with `SweepExceedsSurplus` when `amount` exceeds the surplus.
+    ///
+    /// Use `sweep_surplus_to` to send a sweep to an address other than the
+    /// configured treasury (issue #439).
     pub fn sweep_surplus(env: Env, token: Address, amount: i128) -> Result<(), Error> {
-        require_admin(&env)?;
-        require_not_paused(&env)?;
+        sweep_surplus_inner(env, token, amount, None)
+    }
 
-        if amount <= 0 {
-            return Err(Error::InvalidAmount);
-        }
-
-        let treasury: Address = env
-            .storage()
-            .instance()
-            .get(&DataKey::Treasury)
-            .ok_or(Error::NoTreasury)?;
-
-        let token_client = token::Client::new(&env, &token);
-        let held = token_client.balance(&env.current_contract_address());
-        // Anything held beyond the streams' committed balance is sweatable. A
-        // broken invariant (held below committed) leaves no surplus rather than
-        // underflowing, so a sweep is simply rejected.
-        let surplus = held.saturating_sub(get_committed(&env, &token));
-        if amount > surplus {
-            return Err(Error::SweepExceedsSurplus);
-        }
-
-        token_client.transfer(&env.current_contract_address(), &treasury, &amount);
-        extend_instance_ttl(&env);
-
-        SurplusSweptEvent {
-            token,
-            amount,
-            treasury,
-        }
-        .publish(&env);
-
-        Ok(())
+    /// Sweeps tokens that were sent to the vault by mistake to an explicit
+    /// `destination`, without requiring a treasury to be configured.
+    ///
+    /// Applies exactly the same accounting as `sweep_surplus`: only the
+    /// balance above the streams' committed total can move, so a sweep can
+    /// never touch donor funds. The `sweep` event names `destination`, so indexers can follow misplaced tokens to
+    /// wherever the admin sent them. Admin-gated; fails with `InvalidAmount`
+    /// when `amount` is not positive, with `InvalidSweepDestination` when
+    /// `destination` is the vault itself, and with `SweepExceedsSurplus` when
+    /// `amount` exceeds the surplus.
+    ///
+    /// # Examples
+    ///
+    /// ```rust,no_run
+    /// # use soroban_sdk::{testutils::Address as _, token, Address, Env};
+    /// # use donation_vault::{DonationVault, DonationVaultClient};
+    /// # let env = Env::default();
+    /// # env.mock_all_auths();
+    /// # let contract_id = env.register(DonationVault, ());
+    /// # let client = DonationVaultClient::new(&env, &contract_id);
+    /// # let admin = Address::generate(&env);
+    /// # let donor = Address::generate(&env);
+    /// # let token_admin = Address::generate(&env);
+    /// # let sac = env.register_stellar_asset_contract_v2(token_admin.clone());
+    /// # let token_client = token::StellarAssetClient::new(&env, &sac.address());
+    /// let recovered = Address::generate(&env);
+    /// token_client.mint(&donor, &500);
+    /// token_client.transfer(&donor, &client.address, &500);
+    ///
+    /// // 500 held against nothing committed: recover it to an explicit address.
+    /// client.sweep_surplus_to(&sac.address(), &500, &recovered);
+    /// assert_eq!(token_client.balance(&recovered), 500);
+    /// ```
+    pub fn sweep_surplus_to(
+        env: Env,
+        token: Address,
+        amount: i128,
+        destination: Address,
+    ) -> Result<(), Error> {
+        sweep_surplus_inner(env, token, amount, Some(destination))
     }
 
     /// Replaces the contract's Wasm bytecode in place. Admin-only.

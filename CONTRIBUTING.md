@@ -22,6 +22,17 @@ cargo build --workspace --target wasm32v1-none --release
 cargo test --workspace
 ```
 
+### Pre-commit hook
+
+To catch formatting and lint failures before committing, install the repository's git hook (see [`scripts/hooks/README.md`](./scripts/hooks/README.md)):
+
+```sh
+git config core.hooksPath scripts/hooks
+chmod +x scripts/hooks/pre-commit
+```
+
+The hook automatically checks `cargo fmt --check` and runs `cargo clippy` on any changed crates whenever you commit.
+
 See the [README](./README.md#testing) for more on the test suite, and
 [docs/EVENTS.md](./docs/EVENTS.md) if your change adds or changes a
 published contract event.
@@ -30,7 +41,7 @@ published contract event.
 
 Contract tests live beside each contract in
 [`contracts/donation-vault/src/test.rs`](./contracts/donation-vault/src/test.rs)
-and [`contracts/ngo-registry/src/test.rs`](./contracts/ngo-registry/src/test.rs).
+and [`contracts/ngo-registry/src/tests/`](./contracts/ngo-registry/src/tests/).
 They run against Soroban's in-memory test environment; you do not need a
 network, wallet, or Stellar CLI to run them.
 

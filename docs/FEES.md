@@ -40,9 +40,12 @@ for one NGO, but may contain multiple tokens.
 `pending_payout(stream_id)` returns `(net, fee)` for the stream's currently
 accrued gross amount without changing state. It uses the current treasury and
 fee configuration, so it also reflects changes made after stream creation.
-`max_fee_bps()` returns 1,000 (10%), the maximum accepted by `set_fee_bps` and
-`set_token_fee_bps`. If no treasury is configured, the computed fee is zero and
-the full gross amount is payable regardless of the configured rate.
+`has_token_fee_override(token)` returns whether `token_fee_bps(token)` is a
+per-token override rather than the global default; an explicit zero override
+still reports `true`. `max_fee_bps()` returns 1,000 (10%), the maximum accepted
+by `set_fee_bps` and `set_token_fee_bps`. If no treasury is configured, the
+computed fee is zero and the full gross amount is payable regardless of the
+configured rate.
 
 `pending_payout` and `depletion_time` use integer arithmetic. Accrual is capped
 at the remaining balance; depletion time uses ceiling division, so 100 units at
