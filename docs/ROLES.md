@@ -183,6 +183,7 @@ for what works while the vault is paused, and the
 | `metadata_uri` | Anyone | View. |
 | `owner_by_name` | Anyone | View. |
 | `is_name_available` | Anyone | View. Reports whether `name` is valid and unused after `register` normalization. |
+| `is_registered` | Anyone | View. Reports whether an NGO entry exists for `owner`. |
 | `categories` | Anyone | View. |
 | `get_ngo` | Anyone | View. |
 | `pending_owner` | Anyone | View. |

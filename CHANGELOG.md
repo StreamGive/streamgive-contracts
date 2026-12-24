@@ -12,6 +12,9 @@ This project does not yet follow a formal versioning scheme — each contract's
 
 ### Fixed
 
+- Documentation: update the Stellar CLI keep-alive examples to use the current
+  `bump_stream_ttl` and `bump_ngo_ttl` entry points.
+
 - `donation-vault`: `accept_admin` now returns the distinct append-only
   `NoPendingOwnerTransfer` error (code 50) when no owner transfer is pending,
   instead of reusing `NoPendingAdmin`.
