@@ -919,3 +919,113 @@ fn roles_doc_lists_every_entry_point() {
         );
     }
 }
+
+/// Every `#[contractevent(topics = ["..."])]` topic string declared in the
+/// contract's source, read from `lib.rs`.
+fn contractevent_topics(source: &str) -> impl Iterator<Item = &str> {
+    source.lines().filter_map(|line| {
+        let after = line.trim_start().strip_prefix("#[contractevent(topics = [\"")?;
+        let end = after.find('"')?;
+        Some(&after[..end])
+    })
+}
+
+/// Every `### \`topic\`` heading between `start_heading` and the next `## `
+/// heading (or end of file) in a doc like `docs/EVENTS.md`.
+fn doc_topic_headings<'a>(doc: &'a str, start_heading: &'a str) -> impl Iterator<Item = &'a str> {
+    doc.lines()
+        .skip_while(move |line| line.trim() != start_heading)
+        .skip(1)
+        .take_while(|line| !line.starts_with("## "))
+        .filter_map(|line| line.strip_prefix("### `"))
+        .filter_map(|rest| rest.strip_suffix('`'))
+}
+
+/// `docs/EVENTS.md` must document every event topic the contract can
+/// publish. Fails when a new event is added, or an existing one's topic
+/// string is renamed, without a matching entry under the ngo-registry
+/// section.
+#[test]
+fn events_doc_lists_every_topic() {
+    const SOURCE: &str = include_str!("../lib.rs");
+    const EVENTS_DOC: &str = include_str!("../../../../docs/EVENTS.md");
+    const HEADING: &str = "## `ngo-registry`";
+
+    assert!(
+        contractevent_topics(SOURCE).count() > 0,
+        "found no #[contractevent(topics = [...])] attributes: has lib.rs moved?"
+    );
+    assert!(
+        doc_topic_headings(EVENTS_DOC, HEADING).count() > 0,
+        "found no `### ...` topic headings under {HEADING} in docs/EVENTS.md"
+    );
+
+    for topic in contractevent_topics(SOURCE) {
+        assert!(
+            doc_topic_headings(EVENTS_DOC, HEADING).any(|doc_topic| doc_topic == topic),
+            "`{topic}` is an ngo-registry event topic with no entry in docs/EVENTS.md"
+        );
+    }
+}
+
+/// Every variant name of the `pub enum Error { ... }` block, read from the
+/// contract's source.
+fn error_variant_names(source: &str) -> impl Iterator<Item = &str> {
+    let mut lines = source.lines();
+    for line in lines.by_ref() {
+        if line.trim_end() == "pub enum Error {" {
+            break;
+        }
+    }
+    lines
+        .take_while(|line| line.trim_end() != "}")
+        .filter_map(|line| {
+            let trimmed = line.trim();
+            let (name, rest) = trimmed.split_once(" = ")?;
+            let starts_uppercase = name.chars().next().is_some_and(|c| c.is_ascii_uppercase());
+            (starts_uppercase && rest.ends_with(',')).then_some(name)
+        })
+}
+
+/// `(error name, code)` for each data row of the error table between
+/// `start_heading` and the next heading (or end of file) in a doc like
+/// `README.md`.
+fn error_code_rows<'a>(doc: &'a str, start_heading: &'a str) -> impl Iterator<Item = (&'a str, &'a str)> {
+    doc.lines()
+        .skip_while(move |line| line.trim() != start_heading)
+        .skip(1)
+        .take_while(|line| !line.starts_with('#'))
+        .filter(|line| line.starts_with("| ") && line.contains('`'))
+        .filter_map(|line| {
+            let mut cells = line.split('|').skip(1).map(str::trim);
+            let code = cells.next()?;
+            let name = cells.next()?.trim_matches('`');
+            Some((name, code))
+        })
+}
+
+/// `README.md` must list every `Error` variant in the ngo-registry error
+/// table. Fails when a new error code is added, or an existing one renamed,
+/// without a matching row.
+#[test]
+fn readme_error_table_lists_every_error() {
+    const SOURCE: &str = include_str!("../lib.rs");
+    const README: &str = include_str!("../../../../README.md");
+    const HEADING: &str = "### `ngo-registry`";
+
+    assert!(
+        error_variant_names(SOURCE).count() > 0,
+        "found no Error variants: has `pub enum Error {{` moved?"
+    );
+    assert!(
+        error_code_rows(README, HEADING).count() > 0,
+        "found no error table rows under {HEADING} in README.md"
+    );
+
+    for name in error_variant_names(SOURCE) {
+        assert!(
+            error_code_rows(README, HEADING).any(|(row, _)| row == name),
+            "`{name}` is an ngo-registry Error variant with no row in README.md"
+        );
+    }
+}

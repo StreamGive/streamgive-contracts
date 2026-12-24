@@ -207,12 +207,56 @@ so an indexer can learn the contract's admin from deployment events alone.
 
 ### `upgrade`
 
-Emitted by `upgrade` when an admin replaces the registry's Wasm bytecode.
+Emitted by `upgrade` (immediate replacement) or `execute_upgrade` (after a
+timelocked proposal) when the registry's Wasm bytecode is replaced.
 
 | | |
 |---|---|
 | Topics | `("upgrade",)` |
 | Data | `new_wasm_hash: BytesN<32>` |
+
+`upgrade` only publishes this while the upgrade timelock is disabled (a
+configured `upgrade_delay` of zero); with a non-zero delay it returns
+`UpgradeTimelockEnabled`, and the code change happens through
+`propose_upgrade` / `execute_upgrade` instead.
+
+### `uppropose`
+
+Emitted by `propose_upgrade` when an admin records the Wasm hash to upgrade to
+and starts the configured timelock.
+
+| | |
+|---|---|
+| Topics | `("uppropose", new_wasm_hash: BytesN<32>)` |
+| Data | `executable_at: u64` |
+
+`executable_at` is the ledger timestamp before which `execute_upgrade` returns
+`UpgradeDelayNotElapsed`. Proposing again replaces any pending proposal and
+restarts the timer.
+
+### `upcancel`
+
+Emitted by `cancel_upgrade` when an admin withdraws a pending proposal before
+it is executed.
+
+| | |
+|---|---|
+| Topics | `("upcancel",)` |
+| Data | `new_wasm_hash: BytesN<32>` |
+
+The hash is the one that was pending, so an indexer can correlate the
+cancellation with the earlier `uppropose`. Fails with `NoPendingUpgrade` when
+nothing is proposed.
+
+### `updelay`
+
+Emitted by `set_upgrade_delay` when an admin changes how long the upgrade
+timelock lasts.
+
+| | |
+|---|---|
+| Topics | `("updelay",)` |
+| Data | `delay: u64` (the new delay in seconds; `0` disables the timelock and re-enables the immediate `upgrade` entry point) |
 
 ### `apadd`
 
@@ -468,6 +512,36 @@ Emitted by `set_min_deposit` when an admin changes the minimum stream deposit.
 The event carries the full new value so an indexer can track the minimum
 without polling `min_deposit()`. A negative value fails with `InvalidAmount`
 and emits nothing.
+
+### `tokcapset`
+
+Emitted by `set_token_cap` when an admin sets the maximum total committed
+balance the vault may hold for a token.
+
+| | |
+|---|---|
+| Topics | `("tokcapset", token: Address)` |
+| Data | `cap: i128` |
+
+`create_stream` and `top_up` reject a deposit that would push the token's
+committed balance above `cap` with `TokenCapExceeded`. Lowering the cap below
+the current committed balance is allowed — existing streams are unaffected,
+and new deposits are rejected until withdrawals or cancellations bring the
+committed balance back below the cap. A non-positive `cap` fails with
+`InvalidAmount` and emits nothing.
+
+### `tokcapclr`
+
+Emitted by `clear_token_cap` when an admin removes the total deposit cap for
+a token.
+
+| | |
+|---|---|
+| Topics | `("tokcapclr", token: Address)` |
+| Data | `()` (no payload) |
+
+After this event, the token's committed balance is uncapped. Clearing a token
+that has no cap set is a no-op and emits nothing.
 
 ### `maxstrm`
 
@@ -842,7 +916,7 @@ the NGO first, so the new rate only ever applies going forward. `settled` report
 the gross amount settled to the NGO at the old rate. The event records both rates
 so an indexer can calculate the change without another state query.
 
-### `transfer_stream`
+### `transfer`
 
 Emitted by `transfer_stream` when a donor reassigns an ongoing stream to a
 different NGO.
