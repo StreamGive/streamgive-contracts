@@ -160,3 +160,54 @@ Treat these as relative sizes, not fee quotes:
   `modify_rate` plus a registry check when configured; `rescue_stream` skips
   NGO settlement and performs only a single donor refund transfer.
 - Rent depends on ledger state and TTL settings, so it is not tabulated.
+
+The vault's aggregate and per-donor lookup views are read-only and far
+cheaper, since each reads one or two instance/persistent entries and does no
+token calls or writes. Measured the same way, after one `create_stream`
+(100,000 units at 10 units/second) and one `withdraw`:
+
+| Function | Instructions | Memory (bytes) | Read entries | Write entries | Read bytes | Write bytes | Events size (bytes) |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| `total_withdrawn` | 56,003 | 8,570 | 1 | 0 | 0 | 0 | 0 |
+| `total_fees_collected` | 54,768 | 8,574 | 1 | 0 | 0 | 0 | 0 |
+| `donor_stream_count` | 43,250 | 7,247 | 2 | 0 | 0 | 0 | 0 |
+| `donor_totals` | 45,537 | 7,664 | 2 | 0 | 0 | 0 | 0 |
+| `streams_by_ngo` | 46,432 | 7,533 | 2 | 0 | 0 | 0 | 0 |
+
+## ngo-registry resource footprints
+
+The same `env.cost_estimate().resources()` technique (`soroban-sdk` 27.0.6)
+applies to `ngo-registry`. Simulate it the same way as the vault, substituting
+the registry's contract ID and entry points.
+
+### Registry views
+
+Measured with one NGO registered and one approver added:
+
+| Function | Instructions | Memory (bytes) | Read entries | Write entries | Read bytes | Write bytes | Events size (bytes) |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| `registrations_paused` | 40,339 | 5,948 | 1 | 0 | 0 | 0 | 0 |
+| `total_ngos` | 40,674 | 5,833 | 1 | 0 | 0 | 0 | 0 |
+| `is_approver` | 40,259 | 5,841 | 1 | 0 | 0 | 0 | 0 |
+| `list_approvers` | 39,737 | 5,833 | 1 | 0 | 0 | 0 | 0 |
+| `list_ngos` | 55,039 | 7,126 | 2 | 0 | 0 | 0 | 0 |
+| `list_ngos_page` | 56,575 | 7,270 | 2 | 0 | 0 | 0 | 0 |
+
+### Registry admin and approver functions
+
+Measured starting from the same state, each row a separate call (so `remove_ngo`
+and `reject_ngo` each operate on their own freshly registered, unverified NGO):
+
+| Function | Instructions | Memory (bytes) | Read entries | Write entries | Read bytes | Write bytes | Events size (bytes) |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| `pause_registrations` | 98,649 | 14,965 | 4 | 2 | 0 | 552 | 76 |
+| `resume_registrations` | 107,038 | 16,468 | 4 | 2 | 0 | 552 | 76 |
+| `add_approver` | 106,892 | 16,710 | 4 | 2 | 0 | 592 | 112 |
+| `remove_approver` | 108,373 | 17,334 | 4 | 2 | 0 | 552 | 112 |
+| `remove_ngo` | 255,411 | 36,263 | 8 | 6 | 0 | 552 | 112 |
+| `reject_ngo` | 263,618 | 39,579 | 8 | 6 | 0 | 552 | 116 |
+
+`remove_ngo` and `reject_ngo` cost noticeably more than the other admin calls:
+both load and then delete the full NGO entry (name, metadata URI, category
+and country code fields), on top of the admin/approver check every gated call
+pays.
