@@ -36,6 +36,7 @@ abort the invocation.
 | `depletion_time` | `stream_id: u64` / `Result<Option<u64>, Error>` | none | `StreamNotFound` | — |
 | `pending_payout` | `stream_id: u64` / `Result<(i128, i128), Error>` (net, fee) | none | `StreamNotFound` | — |
 | `pending_refund` | `stream_id: u64` / `Result<i128, Error>` | none | `StreamNotFound` | — |
+| `stream_summary` | `stream_id: u64` / `Result<StreamSummary, Error>` (`stream`, `pending_accrual`, `pending_payout`, `pending_fee`, `depletion_time` — the same figures `get_stream`/`pending_accrual`/`pending_payout`/`depletion_time` return individually, in one call) | none | `StreamNotFound` | — |
 | `bump_stream_ttl` | `stream_id: u64` / `Result<(), Error>` | none | `StreamNotFound` | — |
 | `pause` | none / `Result<(), Error>` | admin | `NotInitialized`, `AlreadyPaused`, `AdminRenounced` | `pause` |
 | `unpause` | none / `Result<(), Error>` | admin | `NotInitialized`, `AlreadyUnpaused`, `AdminRenounced` | `unpause` |
@@ -80,6 +81,7 @@ abort the invocation.
 | `create_stream_with_memo` | above plus `memo: Bytes` / `Result<u64, Error>` | donor | above plus `MemoTooLong` | `created` |
 | `preview_stream` | `token: Address, deposit: i128, rate: i128` / `StreamPreview` | none | — (returns `error: Option<u32>` in `StreamPreview`) | — |
 | `set_memo` | `stream_id: u64, memo: Bytes` / `Result<(), Error>` | donor | `StreamNotFound`, `StreamCancelled`, `MemoTooLong` | `memoset` |
+| `max_memo_len` | none / `u32` (the cap enforced by `set_memo` and `create_stream_with_memo`) | none | — | — |
 | `pause_stream` | `stream_id: u64` / `Result<i128, Error>` | donor | `StreamNotFound`, `StreamAlreadyPaused`, `StreamCancelled`, `StreamDrained`, `StreamEmpty` | `streampause`, `drained` when applicable |
 | `resume_stream` | `stream_id: u64` / `Result<(), Error>` | donor | `StreamNotFound`, `StreamNotPaused`, `StreamCancelled` | `streamresume` |
 | `withdraw` | `stream_id: u64` / `Result<i128, Error>` | NGO / payout authorizer | `StreamNotFound`, `NothingToWithdraw`, `ContractPaused`, `StreamPaused` | `withdraw`, `drained` |
@@ -150,6 +152,7 @@ returns `NotRegistered`; boolean/list views return empty/false for absent data.
 | `is_name_available` | `name: String` / `bool` | none | — | — |
 | `owner_by_name` | `name: String` / `Option<Address>` | none | — | — |
 | `is_verified` | `owner: Address` / `bool` | none | — | — |
+| `verified_until` | `owner: Address` / `Option<u64>` (stored expiry, even if already past; `None` means no entry, no period configured, or never approved) | none | — | — |
 | `verification_status` | `owner: Address` / `VerificationStatus` | none | — | — |
 | `ngo_count` | none / `u64` | none | — | — |
 | `verified_count` | none / `u64` | none | — | — |

@@ -188,6 +188,7 @@ for what works while the vault is paused, and the
 | `get_ngo` | Anyone | View. |
 | `pending_owner` | Anyone | View. |
 | `is_verified` | Anyone | View. |
+| `verified_until` | Anyone | View. Returns the stored expiry even if it has already passed; see `is_verified` for the current verified/not-verified check. |
 | `ngo_count` | Anyone | View. |
 | `max_name_len` | Anyone | View. Returns the maximum NGO name length in bytes. |
 | `verified_count` | Anyone | View. |
