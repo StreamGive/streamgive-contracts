@@ -45,7 +45,8 @@
     "unindexed",
     "organisation",
     "rustc",
-    "overfunded"
+    "overfunded",
+    "bitmask"
   ],
   "ignoreRegExpList": ["```[\\s\\S]*?```", "`[^`\\n]+`"],
   "ignorePaths": ["target/**", "node_modules/**"]
