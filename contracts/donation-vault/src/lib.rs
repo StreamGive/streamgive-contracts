@@ -110,12 +110,16 @@ pub struct Stream {
 }
 
 impl Stream {
-    /// Returns whether this stream has been cancelled.
+    /// Returns whether this stream has been permanently closed by the donor
+    /// (cancelled), the admin (rescued) or the NGO (declined).
     ///
-    /// Cancellation is stored only as [`StreamStatus::Cancelled`], so this
-    /// helper cannot disagree with [`Stream::status`].
+    /// The closed state is stored only in [`Stream::status`], so this helper
+    /// cannot disagree with it.
     pub fn is_cancelled(&self) -> bool {
-        self.status == StreamStatus::Cancelled
+        matches!(
+            self.status,
+            StreamStatus::Cancelled | StreamStatus::Declined
+        )
     }
 }
 
@@ -174,6 +178,8 @@ pub enum StreamStatus {
     /// Donor-paused. The rate and balance are retained, but elapsed time
     /// does not accrue until the donor resumes the stream.
     Paused,
+    /// The NGO declined the stream. Balance and rate are both zero.
+    Declined,
 }
 
 /// Per-token totals across a donor's streams.
@@ -948,9 +954,8 @@ fn pay_ngo(env: &Env, token_client: &token::Client, ngo: &Address, amount: i128)
 
 /// Resolves where a payout for `ngo` should be sent: the payout address the
 /// NGO configured via `set_payout_address`, or the NGO owner address itself
-/// when none is set. Only `withdraw` and `withdraw_batch` route through this,
-/// so an NGO can point withdrawals at a treasury wallet while its owner key
-/// only authorises.
+/// when none is set. Withdrawals and NGO-initiated declines use this
+/// destination while the NGO owner key only authorises.
 fn payout_destination(env: &Env, ngo: &Address) -> Address {
     env.storage()
         .persistent()
@@ -1178,6 +1183,16 @@ fn accrual_base(stream: &Stream) -> u64 {
 /// completion" event would be spurious for them. Every other caller goes
 /// through the [`settle`] wrapper, which announces the transition (issue #344).
 fn settle_core(env: &Env, stream: &mut Stream, now: u64) -> Result<i128, Error> {
+    let accrued = checkpoint_stream(env, stream, now)?;
+    let ngo = stream.ngo.clone();
+    pay_settled_accrual(env, stream, &ngo, accrued)?;
+    Ok(accrued)
+}
+
+/// Records the accrual since the last checkpoint on `stream` and moves the
+/// checkpoint to `now`, without making any external transfer. Marks an
+/// emptied Active stream `Drained`.
+fn checkpoint_stream(env: &Env, stream: &mut Stream, now: u64) -> Result<i128, Error> {
     let accrued = if stream.status == StreamStatus::Paused {
         0
     } else {
@@ -1196,7 +1211,17 @@ fn settle_core(env: &Env, stream: &mut Stream, now: u64) -> Result<i128, Error> 
         stream.status = StreamStatus::Drained;
     }
 
-    // External token transfer is the last step
+    Ok(accrued)
+}
+
+/// Pays a checkpointed `accrued` amount to `payout`, net of the protocol fee.
+/// External token transfer is the last step of every settlement.
+fn pay_settled_accrual(
+    env: &Env,
+    stream: &Stream,
+    payout: &Address,
+    accrued: i128,
+) -> Result<(), Error> {
     if accrued > 0 {
         // The accrued amount leaves the vault's committed balance here: this
         // is the single place a payout is sent, so every entry point that
@@ -1205,10 +1230,9 @@ fn settle_core(env: &Env, stream: &mut Stream, now: u64) -> Result<i128, Error> 
         let token_client = token::Client::new(env, &stream.token);
         let fee = compute_fee(env, &stream.token, accrued);
         record_outflow_totals(env, accrued, fee)?;
-        pay_ngo(env, &token_client, &stream.ngo, accrued);
+        pay_ngo(env, &token_client, payout, accrued);
     }
-
-    Ok(accrued)
+    Ok(())
 }
 
 /// Settles a stream and, if that emptied it, publishes the `drained` event
@@ -1227,6 +1251,53 @@ fn settle(env: &Env, stream_id: u64, stream: &mut Stream, now: u64) -> Result<i1
     Ok(accrued)
 }
 
+/// Settles a final checkpoint on `stream`, pays the accrual to `payout`,
+/// refunds the untouched balance to the donor, and leaves the stream zeroed
+/// with the terminal `status`. The terminal state is stored before any token
+/// is transferred. Returns `(accrued, refund)`.
+///
+/// Shared by donor cancellation and NGO decline so settlement, refund,
+/// committed-balance accounting and TTL retention cannot drift between them.
+fn close_stream(
+    env: &Env,
+    stream_id: u64,
+    mut stream: Stream,
+    now: u64,
+    grace_ledgers: u32,
+    status: StreamStatus,
+    payout: &Address,
+) -> Result<(i128, i128), Error> {
+    let accrued = checkpoint_stream(env, &mut stream, now)?;
+
+    let refund = stream.balance;
+    if refund > 0 {
+        update_donor_totals(env, &stream.donor, &stream.token, -refund, 0)?;
+    }
+
+    // Update state before the external token transfers
+    stream.balance = 0;
+    stream.rate = 0;
+    stream.last_update = now;
+    stream.status = status;
+    save_stream(env, stream_id, &stream);
+    extend_cancelled_stream_ttl(env, stream_id, grace_ledgers)?;
+
+    // External token transfers are the last step
+    if refund > 0 {
+        add_committed(env, &stream.token, -refund)?;
+    }
+    pay_settled_accrual(env, &stream, payout, accrued)?;
+    if refund > 0 {
+        token::Client::new(env, &stream.token).transfer(
+            &env.current_contract_address(),
+            &stream.donor,
+            &refund,
+        );
+    }
+
+    Ok((accrued, refund))
+}
+
 /// Shared implementation behind `cancel_stream` and `cancel_streams`: settles
 /// whatever has accrued on `stream` to the NGO, refunds the untouched
 /// remainder to the donor, and leaves the stream zeroed and marked cancelled.
@@ -1238,33 +1309,20 @@ fn settle(env: &Env, stream_id: u64, stream: &mut Stream, now: u64) -> Result<i1
 fn cancel_stream_inner(
     env: &Env,
     stream_id: u64,
-    mut stream: Stream,
+    stream: Stream,
     now: u64,
     grace_ledgers: u32,
 ) -> Result<i128, Error> {
-    let accrued = settle_core(env, &mut stream, now)?;
-
-    let refund = stream.balance;
-    if refund > 0 {
-        update_donor_totals(env, &stream.donor, &stream.token, -refund, 0)?;
-    }
-
-    // Update state before the external token transfer
-    stream.balance = 0;
-    stream.rate = 0;
-    stream.last_update = now;
-    stream.status = StreamStatus::Cancelled;
-    save_stream(env, stream_id, &stream);
-    extend_cancelled_stream_ttl(env, stream_id, grace_ledgers)?;
-
-    // External token transfer is the last step
-    let token_client = token::Client::new(env, &stream.token);
-    if refund > 0 {
-        // `settle_core` already dropped the accrued payout from the committed
-        // balance; the refunded remainder leaves it here (issue #346).
-        add_committed(env, &stream.token, -refund)?;
-        token_client.transfer(&env.current_contract_address(), &stream.donor, &refund);
-    }
+    let ngo = stream.ngo.clone();
+    let (accrued, refund) = close_stream(
+        env,
+        stream_id,
+        stream,
+        now,
+        grace_ledgers,
+        StreamStatus::Cancelled,
+        &ngo,
+    )?;
 
     // Only emit the cancel event when something actually moved. When both
     // values are zero the stream was already cancelled ΓÇö emitting here would
@@ -4171,6 +4229,46 @@ impl DonationVault {
         extend_instance_ttl(&env);
 
         cancel_stream_inner(&env, stream_id, stream, now, grace_ledgers)
+    }
+
+    /// Permanently declines a stream with the current NGO's authorization.
+    /// Pays accrued funds to the NGO's payout address and refunds the
+    /// remaining balance to the donor. Returns the refund amount.
+    ///
+    /// Fails with `Error::StreamCancelled` if the stream is already closed
+    /// and with `Error::ContractPaused` while the vault is paused.
+    pub fn decline_stream(env: Env, stream_id: u64) -> Result<i128, Error> {
+        require_not_paused(&env)?;
+        let stream = load_stream(&env, stream_id)?;
+        stream.ngo.require_auth();
+        if stream.is_cancelled() {
+            return Err(Error::StreamCancelled);
+        }
+
+        let payout = payout_destination(&env, &stream.ngo);
+        let now = env.ledger().timestamp();
+        let grace_ledgers = env
+            .storage()
+            .instance()
+            .get(&DataKey::CancelGraceLedgers)
+            .unwrap_or(0);
+        extend_instance_ttl(&env);
+        let (accrued, refund) = close_stream(
+            &env,
+            stream_id,
+            stream,
+            now,
+            grace_ledgers,
+            StreamStatus::Declined,
+            &payout,
+        )?;
+        DeclinedStreamEvent {
+            stream_id,
+            accrued,
+            refund,
+        }
+        .publish(&env);
+        Ok(refund)
     }
 
     /// Cancels several of one donor's streams in a single transaction,

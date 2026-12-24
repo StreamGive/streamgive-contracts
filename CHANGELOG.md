@@ -85,6 +85,11 @@ This project does not yet follow a formal versioning scheme — each contract's
 
 ### Added
 
+- `donation-vault`: `decline_stream` lets the current NGO owner permanently
+  decline a stream. Accrued funds go to the NGO payout address and the
+  remaining balance is refunded to the donor. The stream moves to the new
+  append-only `StreamStatus::Declined` and a `decline` event is emitted.
+
 - `ngo-registry`: regression test proving the permissionless `bump_ngo_ttl`
   keep-alive keeps an NGO entry and its name claim alive and readable past the
   entry's original 90-day expiry. See issue #644.

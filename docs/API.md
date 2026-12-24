@@ -88,6 +88,7 @@ abort the invocation.
 | `withdraw_batch` | `stream_ids: Vec<u64>` / `Result<Vec<i128>, Error>` | one NGO / payout authorizer | `StreamNotFound`, `NothingToWithdraw`, `MixedNgo`, `DuplicateStreamId`, `ContractPaused`, `StreamPaused` | one `withdraw` per settled stream, `drained` per emptied stream |
 | `withdraw_all` | `ngo: Address, start: u32, limit: u32` / `Result<WithdrawAllPage, Error>` | NGO / payout authorizer | `NothingToWithdraw`, `ContractPaused`, `StreamNotFound` | `withdraw`, `drained` |
 | `cancel_stream` | `stream_id: u64` / `Result<i128, Error>` | donor | `StreamNotFound`, `StreamAlreadyCancelled`, `ContractPaused` | `cancel` |
+| `decline_stream` | `stream_id: u64` / `Result<i128, Error>` (donor refund) | NGO | `StreamNotFound`, `StreamCancelled`, `ContractPaused`, `ArithmeticOverflow` | `decline` |
 | `cancel_streams` | `stream_ids: Vec<u64>` / `Result<Vec<i128>, Error>` | donor (all streams must share one donor) | `BatchLimitExceeded`, `DuplicateStreamId`, `StreamNotFound`, `NotStreamOwner`, `StreamAlreadyCancelled` | one `cancel` per stream |
 | `rescue_stream` | `stream_id: u64` / `Result<i128, Error>` | admin, vault paused | `NotPaused`, `StreamNotFound`, `StreamAlreadyCancelled`, `AdminRenounced` | `rescue` |
 | `top_up` | `stream_id: u64, amount: i128` / `Result<(), Error>` | donor | `InvalidAmount`, `StreamNotFound`, `StreamCancelled`, `ContractPaused`, `ArithmeticOverflow` | `topup` |

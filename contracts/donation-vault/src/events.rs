@@ -109,6 +109,16 @@ pub struct CancelledStreamEvent {
     pub refund: i128,
 }
 
+/// Event emitted when the NGO declines a stream.
+#[contractevent(topics = ["decline"], data_format = "vec")]
+#[allow(missing_docs)]
+pub struct DeclinedStreamEvent {
+    #[topic]
+    pub stream_id: u64,
+    pub accrued: i128,
+    pub refund: i128,
+}
+
 /// Event emitted when a stream is topped up with additional funds.
 #[contractevent(topics = ["topup"], data_format = "vec")]
 #[allow(missing_docs)]

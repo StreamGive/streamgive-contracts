@@ -29,7 +29,7 @@ layout stable. Event type names include `RegisterEvent`, `RenamedEvent`,
 `MetadataUriSetEvent`, `RenewedEvent`, `VerifyPeriodSetEvent`, `RegistrationsPausedEvent`,
 `RegistrationsResumedEvent`, `CreatedEvent`,
 `WithdrawnEvent`, `DrainedEvent`, `MemoSetEvent`, `CancelledStreamEvent`,
-`RescuedStreamEvent`, `ToppedUpEvent`, `BalanceReducedEvent`,
+`DeclinedStreamEvent`, `RescuedStreamEvent`, `ToppedUpEvent`, `BalanceReducedEvent`,
 `RateModifiedEvent`, `TransferStreamEvent`,
 `PausedStreamEvent`, `ResumedStreamEvent`, and `SurplusSweptEvent`.
 
@@ -872,6 +872,18 @@ identically.
 the same protocol-fee split as `withdraw`) as part of settling the stream;
 `refund` is the untouched remainder returned to the donor. The stream
 record is kept with `balance` and `rate` zeroed, not deleted.
+
+### `decline`
+
+Emitted by `decline_stream` when the current NGO permanently declines a
+stream. `accrued` is the gross amount paid to the NGO's payout address before
+protocol fees, and `refund` is the remaining balance returned to the donor.
+The stream remains readable with status `Declined`.
+
+| | |
+|---|---|
+| Topics | `("decline", stream_id: u64)` |
+| Data | `(accrued: i128, refund: i128)` |
 
 ### `topup`
 
