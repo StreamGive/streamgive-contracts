@@ -2207,6 +2207,19 @@ fn accept_owner_transfer_requires_pending_match() {
 }
 
 #[test]
+fn accept_owner_transfer_fails_with_no_proposal_pending() {
+    let (env, client, _admin) = setup();
+
+    let old_owner = Address::generate(&env);
+    let new_owner = Address::generate(&env);
+    client.register(&old_owner, &String::from_str(&env, "Test NGO"));
+
+    // No propose_owner_transfer call at all: pending_owner is None.
+    let result = client.try_accept_owner_transfer(&old_owner, &new_owner);
+    assert_eq!(result, Err(Ok(Error::NoPendingAdmin)));
+}
+
+#[test]
 fn accept_owner_transfer_fails_if_new_owner_already_registered() {
     let (env, client, _admin) = setup();
 
