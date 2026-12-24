@@ -24,8 +24,10 @@ WASM_DIR="$SCRIPT_DIR/../target/wasm32v1-none/release"
 MAX_NAMES=("ngo_registry" "donation_vault")
 # Raised from 72 / 144 KiB once the build was restored: features merged while
 # CI could not reach this step had grown ngo_registry to 96966 bytes and
-# donation_vault to 164757 bytes (Rust 1.96.0). Each limit keeps ~8% headroom.
-MAX_VALUES=(106496 180224)
+# donation_vault to 164757 bytes (Rust 1.96.0). The donation-vault owner
+# transfer error and legacy stream compatibility checks add a small amount of
+# code, so its budget is now 177 KiB while retaining room for small changes.
+MAX_VALUES=(106496 181248)
 
 status=0
 

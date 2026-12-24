@@ -94,7 +94,7 @@ check_prerequisites() {
     exit 1
   fi
 
-  if ! rustup target list --installed | grep -qx "wasm32v1-none"; then
+  if ! grep -qx "wasm32v1-none" < <(rustup target list --installed); then
     echo "Error: the wasm32v1-none target is not installed." >&2
     echo "Install it with: rustup target add wasm32v1-none" >&2
     exit 1

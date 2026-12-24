@@ -6,8 +6,8 @@
 
 use super::helpers::*;
 use crate::*;
-use common::{DAY_IN_LEDGERS, INSTANCE_LIFETIME_THRESHOLD};
 use common::test_helpers::VERIFY_PERIOD_SECONDS;
+use common::{DAY_IN_LEDGERS, INSTANCE_LIFETIME_THRESHOLD};
 use soroban_sdk::testutils::storage::Persistent as _;
 use soroban_sdk::testutils::{
     Address as _, AuthorizedFunction, Events as _, Ledger, MockAuth, MockAuthInvoke,

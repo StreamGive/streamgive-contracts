@@ -2148,6 +2148,11 @@ impl NgoRegistry {
         Ok(ngo)
     }
 
+    /// Returns whether an NGO registration exists for `owner`.
+    pub fn is_registered(env: Env, owner: Address) -> bool {
+        env.storage().persistent().has(&DataKey::Ngo(owner))
+    }
+
     /// Reads the address that `owner` has proposed as the next owner, without
     /// fetching the full NGO record. Read-only and unauthenticated.
     ///

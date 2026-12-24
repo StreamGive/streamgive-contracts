@@ -74,9 +74,7 @@ for what works while the vault is paused, and the
 | `create_stream_with_start` | Donor | As `create_stream`. |
 | `create_stream_with_memo` | Donor | As `create_stream`. |
 | `set_memo` | Donor | The stream's donor. Rejected on a cancelled stream. |
-| `reduce_balance` | Donor | The stream's donor. Returns unspent balance while keeping the stream active. |
 | `top_up` | Donor | The stream's donor. |
-| `reduce_balance` | Donor | The stream's donor. |
 | `modify_rate` | Donor | The stream's donor. |
 | `reduce_balance` | Donor | The stream's donor. Withdraws uncommitted balance back to the donor without cancelling the stream. |
 | `transfer_stream` | Donor | The stream's donor. |
@@ -185,6 +183,7 @@ for what works while the vault is paused, and the
 | `metadata_uri` | Anyone | View. |
 | `owner_by_name` | Anyone | View. |
 | `is_name_available` | Anyone | View. Reports whether `name` is valid and unused after `register` normalization. |
+| `is_registered` | Anyone | View. Reports whether an NGO entry exists for `owner`. |
 | `categories` | Anyone | View. |
 | `get_ngo` | Anyone | View. |
 | `pending_owner` | Anyone | View. |

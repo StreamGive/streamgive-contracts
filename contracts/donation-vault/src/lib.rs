@@ -7,20 +7,17 @@
 //! emergency rescue path.
 #![no_std]
 #![allow(missing_docs)]
-use soroban_sdk::{
-    contract, contractclient, contracterror, contractimpl, contracttype, symbol_short, token,
-    Address, Bytes, BytesN, Env, IntoVal, Map, String, Vec,
-};
-use streamgive_types::Ngo;
-
 use common::{
     INSTANCE_BUMP_AMOUNT, INSTANCE_LIFETIME_THRESHOLD, PERSISTENT_BUMP_AMOUNT,
     PERSISTENT_LIFETIME_THRESHOLD,
 };
+use soroban_sdk::{
+    contract, contractclient, contracterror, contractimpl, contracttype, symbol_short, token,
+    Address, Bytes, BytesN, Env, IntoVal, Map, String, Vec,
+};
 
 pub mod events;
 pub use events::*;
-
 
 /// A contract upgrade recorded by `propose_upgrade`, awaiting the timelock
 /// before `execute_upgrade` may carry it out. See issue #343.
@@ -559,6 +556,8 @@ pub enum Error {
     /// so a client can tell a repeated closeout from a mutation blocked by an
     /// already-cancelled stream.
     StreamAlreadyCancelled = 49,
+    /// `accept_admin` was called without a pending owner transfer.
+    NoPendingOwnerTransfer = 50,
     // Error numbers are append-only: never renumber, reuse, or remove a
     // variant. New errors take the next unused number. See
     // docs/UPGRADE_POLICY.md.
@@ -1695,7 +1694,7 @@ impl DonationVault {
             .storage()
             .instance()
             .get(&DataKey::PendingAdmin)
-            .ok_or(Error::NoPendingAdmin)?;
+            .ok_or(Error::NoPendingOwnerTransfer)?;
         pending.require_auth();
 
         env.storage().instance().set(&DataKey::Admin, &pending);
@@ -1806,7 +1805,10 @@ impl DonationVault {
     /// assert!(client.has_stream(&stream_id));
     /// ```
     pub fn has_stream(env: Env, stream_id: u64) -> bool {
-        env.storage().persistent().has(&DataKey::Stream(stream_id))
+        env.storage()
+            .persistent()
+            .has(&DataKey::StreamV2(stream_id))
+            || env.storage().persistent().has(&DataKey::Stream(stream_id))
     }
 
     /// Reads multiple streams in a single call, returning one entry per

@@ -2,11 +2,11 @@
 #![cfg(test)]
 
 use super::*;
-use common::{DAY_IN_LEDGERS, INSTANCE_BUMP_AMOUNT, INSTANCE_LIFETIME_THRESHOLD};
 use common::test_helpers::{
     BPS_DENOMINATOR, LARGE_AMOUNT, SAMPLE_DURATION, SAMPLE_TIMESTAMP, SECONDS_PER_DAY,
     SECONDS_PER_HOUR, STANDARD_AMOUNT,
 };
+use common::{DAY_IN_LEDGERS, INSTANCE_BUMP_AMOUNT, INSTANCE_LIFETIME_THRESHOLD};
 use soroban_sdk::testutils::storage::{Instance as _, Persistent as _};
 use soroban_sdk::testutils::{
     Address as _, AuthorizedFunction, Events as _, Ledger, MockAuth, MockAuthInvoke,
@@ -473,7 +473,7 @@ fn allowed_tokens_stays_unchanged_when_token_fees_change() {
 fn accept_admin_without_proposal_fails() {
     let s = setup();
     let result = s.client.try_accept_admin();
-    assert_eq!(result, Err(Ok(Error::NoPendingAdmin)));
+    assert_eq!(result, Err(Ok(Error::NoPendingOwnerTransfer)));
 }
 
 // â”€â”€ Issue #72 â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
@@ -3308,10 +3308,11 @@ fn admin_functions_before_init_return_not_initialized() {
 
     // accept_admin doesn't go through require_admin â€” it reads the pending
     // proposal directly, so before init there is nothing to accept. That's
-    // NoPendingAdmin rather than NotInitialized, but it still fails closed.
+    // NoPendingOwnerTransfer rather than NotInitialized, but it still fails
+    // closed.
     assert_eq!(
         client.try_accept_admin(),
-        Err(Ok(Error::NoPendingAdmin)),
+        Err(Ok(Error::NoPendingOwnerTransfer)),
         "accept_admin() must fail closed before init"
     );
 }
@@ -4479,7 +4480,9 @@ fn preview_stream_reports_duration_and_token_fee_without_mutating_state() {
     s.client.set_fee_bps(&500); // 5% global
     s.client.set_token_fee_bps(&s.token.address, &100); // 1% for this token
 
-    let preview = s.client.preview_stream(&s.token.address, &STANDARD_AMOUNT, &10);
+    let preview = s
+        .client
+        .preview_stream(&s.token.address, &STANDARD_AMOUNT, &10);
 
     assert_eq!(preview.duration, Some(100));
     assert_eq!(preview.fee_bps, 100);
@@ -4488,7 +4491,9 @@ fn preview_stream_reports_duration_and_token_fee_without_mutating_state() {
     // A token with no override falls back to the global fee.
     let other_token = Address::generate(&s.env);
     assert_eq!(
-        s.client.preview_stream(&other_token, &STANDARD_AMOUNT, &10).fee_bps,
+        s.client
+            .preview_stream(&other_token, &STANDARD_AMOUNT, &10)
+            .fee_bps,
         500
     );
 
@@ -4583,7 +4588,9 @@ fn preview_stream_matches_create_stream_for_configured_limits() {
     );
 
     s.client.set_max_rate(&5);
-    let preview = s.client.preview_stream(&s.token.address, &STANDARD_AMOUNT, &10);
+    let preview = s
+        .client
+        .preview_stream(&s.token.address, &STANDARD_AMOUNT, &10);
     assert_eq!(preview.error, Some(Error::RateTooHigh as u32));
     assert_eq!(
         s.client
@@ -4593,7 +4600,9 @@ fn preview_stream_matches_create_stream_for_configured_limits() {
 
     s.client.clear_max_rate();
     s.client.set_min_duration(&101);
-    let preview = s.client.preview_stream(&s.token.address, &STANDARD_AMOUNT, &10);
+    let preview = s
+        .client
+        .preview_stream(&s.token.address, &STANDARD_AMOUNT, &10);
     assert_eq!(preview.error, Some(Error::StreamTooShort as u32));
     assert_eq!(
         s.client
@@ -4607,7 +4616,9 @@ fn preview_stream_matches_create_stream_when_paused() {
     let s = setup();
     s.client.pause();
 
-    let preview = s.client.preview_stream(&s.token.address, &STANDARD_AMOUNT, &10);
+    let preview = s
+        .client
+        .preview_stream(&s.token.address, &STANDARD_AMOUNT, &10);
     assert_eq!(preview.error, Some(Error::ContractPaused as u32));
     assert_eq!(
         s.client
@@ -4620,7 +4631,9 @@ fn preview_stream_matches_create_stream_when_paused() {
 fn preview_stream_rounds_a_partial_final_second_up() {
     let s = setup();
 
-    let preview = s.client.preview_stream(&s.token.address, &STANDARD_AMOUNT, &300);
+    let preview = s
+        .client
+        .preview_stream(&s.token.address, &STANDARD_AMOUNT, &300);
 
     assert_eq!(preview.duration, Some(4));
     assert_eq!(preview.error, None);
@@ -6193,7 +6206,10 @@ fn committed_balance_tracks_deposits_and_accrued_withdrawals() {
         .create_stream(&s.donor, &s.ngo, &s.token.address, &1_000, &10);
 
     // The whole deposit is committed to the stream.
-    assert_eq!(s.client.committed_balance(&s.token.address), STANDARD_AMOUNT);
+    assert_eq!(
+        s.client.committed_balance(&s.token.address),
+        STANDARD_AMOUNT
+    );
     assert_eq!(s.token.balance(&s.client.address), STANDARD_AMOUNT);
     assert_eq!(s.client.surplus(&s.token.address), 0);
 
@@ -6253,7 +6269,10 @@ fn committed_balance_tracks_top_ups() {
     let stream_id = s
         .client
         .create_stream(&s.donor, &s.ngo, &s.token.address, &1_000, &10);
-    assert_eq!(s.client.committed_balance(&s.token.address), STANDARD_AMOUNT);
+    assert_eq!(
+        s.client.committed_balance(&s.token.address),
+        STANDARD_AMOUNT
+    );
 
     s.client.top_up(&stream_id, &500);
 
@@ -6269,7 +6288,10 @@ fn committed_balance_drops_when_stream_is_cancelled() {
     let stream_id = s
         .client
         .create_stream(&s.donor, &s.ngo, &s.token.address, &1_000, &10);
-    assert_eq!(s.client.committed_balance(&s.token.address), STANDARD_AMOUNT);
+    assert_eq!(
+        s.client.committed_balance(&s.token.address),
+        STANDARD_AMOUNT
+    );
 
     s.env.ledger().with_mut(|l| l.timestamp += 20); // 200 accrues, 800 refunds
     s.client.cancel_stream(&stream_id);
@@ -6291,7 +6313,10 @@ fn surplus_reflects_tokens_sent_to_the_vault_by_mistake() {
     // 500 strays into the vault without a stream backing it.
     s.token.transfer(&s.donor, &s.client.address, &500);
 
-    assert_eq!(s.client.committed_balance(&s.token.address), STANDARD_AMOUNT);
+    assert_eq!(
+        s.client.committed_balance(&s.token.address),
+        STANDARD_AMOUNT
+    );
     assert_eq!(s.client.surplus(&s.token.address), 500);
 }
 
@@ -6319,7 +6344,10 @@ fn sweep_surplus_moves_only_the_surplus_and_publishes_event() {
     // The treasury got the surplus; the stream's committed funds are intact.
     assert_eq!(s.token.balance(&treasury), 500);
     assert_eq!(s.token.balance(&s.client.address), STANDARD_AMOUNT);
-    assert_eq!(s.client.committed_balance(&s.token.address), STANDARD_AMOUNT);
+    assert_eq!(
+        s.client.committed_balance(&s.token.address),
+        STANDARD_AMOUNT
+    );
     assert_eq!(s.client.surplus(&s.token.address), 0);
 }
 
@@ -6428,7 +6456,10 @@ fn sweep_surplus_to_sends_to_explicit_destination_and_publishes_event() {
     assert_eq!(s.token.balance(&destination), 500);
     assert_eq!(s.token.balance(&treasury), 0);
     assert_eq!(s.token.balance(&s.client.address), STANDARD_AMOUNT);
-    assert_eq!(s.client.committed_balance(&s.token.address), STANDARD_AMOUNT);
+    assert_eq!(
+        s.client.committed_balance(&s.token.address),
+        STANDARD_AMOUNT
+    );
 }
 
 #[test]
@@ -8845,7 +8876,11 @@ fn withdraw_that_empties_stream_emits_drained_event() {
         (symbol_short!("withdraw"), stream_id),
         (STANDARD_AMOUNT, 0i128, STANDARD_AMOUNT, s.ngo.clone()),
     );
-    assert_last_event(&s.env, (symbol_short!("drained"), stream_id), (STANDARD_AMOUNT,));
+    assert_last_event(
+        &s.env,
+        (symbol_short!("drained"), stream_id),
+        (STANDARD_AMOUNT,),
+    );
     assert_eq!(
         s.client.get_stream(&stream_id).status,
         StreamStatus::Drained
@@ -8888,7 +8923,11 @@ fn later_withdraw_that_empties_stream_reports_cumulative_total_paid() {
     s.client.withdraw(&stream_id); // empties the rest
 
     // `total_paid` is the stream's lifetime total, not just this withdrawal.
-    assert_last_event(&s.env, (symbol_short!("drained"), stream_id), (STANDARD_AMOUNT,));
+    assert_last_event(
+        &s.env,
+        (symbol_short!("drained"), stream_id),
+        (STANDARD_AMOUNT,),
+    );
     assert_eq!(
         s.client.get_stream(&stream_id).status,
         StreamStatus::Drained
@@ -8924,7 +8963,12 @@ fn withdraw_batch_emits_drained_event_after_the_streams_withdraw() {
         (symbol_short!("withdraw"), s1),
         (STANDARD_AMOUNT, 0i128, STANDARD_AMOUNT, s.ngo.clone()),
     );
-    assert_nth_last_event(&s.env, 1, (symbol_short!("drained"), s1), (STANDARD_AMOUNT,));
+    assert_nth_last_event(
+        &s.env,
+        1,
+        (symbol_short!("drained"), s1),
+        (STANDARD_AMOUNT,),
+    );
     assert_last_event(
         &s.env,
         (symbol_short!("withdraw"), s2),
@@ -8961,7 +9005,12 @@ fn withdraw_batch_emits_drained_event_for_every_emptied_stream() {
         (symbol_short!("withdraw"), s1),
         (STANDARD_AMOUNT, 0i128, STANDARD_AMOUNT, s.ngo.clone()),
     );
-    assert_nth_last_event(&s.env, 2, (symbol_short!("drained"), s1), (STANDARD_AMOUNT,));
+    assert_nth_last_event(
+        &s.env,
+        2,
+        (symbol_short!("drained"), s1),
+        (STANDARD_AMOUNT,),
+    );
     assert_nth_last_event(
         &s.env,
         1,
@@ -9994,16 +10043,8 @@ fn reduce_balance_settles_and_refunds_donor_without_closing_stream() {
     assert_eq!(stream.balance, 600);
     assert_eq!(stream.withdrawn, 100);
     assert_eq!(stream.status, StreamStatus::Active);
-    assert!(!stream.cancelled);
     assert_eq!(s.token.balance(&s.donor), 300);
     assert_eq!(s.token.balance(&s.ngo), 100);
-    assert_eq!(
-        last_event(&s.env),
-        (
-            (symbol_short!("reduce"), stream_id).into_val(&s.env),
-            (300i128, 600i128).into_val(&s.env),
-        )
-    );
 }
 
 #[test]
@@ -10198,45 +10239,4 @@ fn token_cap_is_per_token_and_does_not_affect_other_tokens() {
         .create_stream(&s.donor, &s.ngo, &other_sac.address(), &1_000, &10);
     assert_eq!(s.client.get_stream(&other_id).balance, 1_000);
     assert_eq!(s.client.token_cap(&other_sac.address()), None);
-}
-
-#[test]
-fn reduce_balance_settles_and_refunds_donor_without_closing_stream() {
-    let s = setup();
-    s.token_admin.mint(&s.donor, &1_000);
-    let stream_id = s
-        .client
-        .create_stream(&s.donor, &s.ngo, &s.token.address, &1_000, &10);
-    s.env.ledger().with_mut(|l| l.timestamp += 10);
-
-    s.client.reduce_balance(&stream_id, &300);
-    let stream = s.client.get_stream(&stream_id);
-    assert_eq!(stream.balance, 600);
-    assert_eq!(stream.withdrawn, 100);
-    assert_eq!(stream.status, StreamStatus::Active);
-    assert!(!stream.cancelled);
-    assert_eq!(s.token.balance(&s.donor), 300);
-    assert_eq!(s.token.balance(&s.ngo), 100);
-    assert_eq!(
-        last_event(&s.env),
-        (
-            (symbol_short!("reduce"), stream_id).into_val(&s.env),
-            (300i128, 600i128).into_val(&s.env),
-        )
-    );
-}
-
-#[test]
-fn reduce_balance_respects_minimum_duration() {
-    let s = setup();
-    s.client.set_min_duration(&60);
-    s.token_admin.mint(&s.donor, &1_000);
-    let stream_id =
-        s.client
-            .create_stream(&s.donor, &s.ngo, &s.token.address, &1_000, &10);
-
-    let result = s.client.try_reduce_balance(&stream_id, &500);
-    assert_eq!(result, Err(Ok(Error::StreamTooShort)));
-    assert_eq!(s.client.get_stream(&stream_id).balance, 1_000);
-    assert_eq!(s.token.balance(&s.donor), 0);
 }

@@ -368,7 +368,7 @@ the numeric code below (e.g. a failed `try_withdraw` surfacing `Error(5)`).
 ### `donation-vault`
 
 Codes are append-only and never renumbered; the `donation-vault` enum is
-currently allocated up to code 49. See [docs/UPGRADE_POLICY.md](docs/UPGRADE_POLICY.md). "Admin-gated" entry points first call
+currently allocated up to code 50. See [docs/UPGRADE_POLICY.md](docs/UPGRADE_POLICY.md). "Admin-gated" entry points first call
 `require_admin`, so they can also return `NotInitialized` (no admin) or
 `AdminRenounced`.
 
@@ -381,7 +381,7 @@ currently allocated up to code 49. See [docs/UPGRADE_POLICY.md](docs/UPGRADE_POL
 | 5 | `NothingToWithdraw` | The stream accrued nothing since its last checkpoint. | `withdraw` |
 | 6 | `ContractPaused` | The admin paused the vault; see [Pausing](#pausing). | `create_stream`, `create_stream_with_start`, `create_stream_with_memo`, `withdraw`, `withdraw_batch`, `withdraw_all`, `top_up`, `modify_rate`, `transfer_stream`, `sweep_surplus`, `sweep_surplus_to` |
 | 7 | `FeeTooHigh` | Fee above the 1,000 bps (10%) cap. | `set_fee_bps`, `set_token_fee_bps` |
-| 8 | `NoPendingAdmin` | No admin proposal is pending. | `accept_admin`, `cancel_admin_proposal` |
+| 8 | `NoPendingAdmin` | No admin proposal is pending for cancellation. | `cancel_admin_proposal` |
 | 9 | `ArithmeticOverflow` | Checked balance, total, counter, or grace-ledger arithmetic left `i128`/`u64` range. | `create_stream`, `create_stream_with_start`, `create_stream_with_memo`, `withdraw`, `withdraw_batch`, `withdraw_all`, `cancel_stream`, `cancel_streams`, `top_up`, `modify_rate`, `transfer_stream`, `set_cancel_grace_ledgers` |
 | 10 | `SelfStream` | Donor and NGO are the same address. | `create_stream`, `create_stream_with_start`, `create_stream_with_memo` |
 | 11 | `InvalidTreasury` | Treasury address is the vault itself. | `set_treasury` |
@@ -422,6 +422,7 @@ currently allocated up to code 49. See [docs/UPGRADE_POLICY.md](docs/UPGRADE_POL
 | 47 | `StreamNotActive` | `reduce_balance` settled a stream that is no longer `Active` (for example, settlement emptied the balance and marked it `Drained`). | `reduce_balance` |
 | 48 | `AmountTooLarge` | `reduce_balance` was given an amount equal to or greater than the stream's settled balance; a reduction must leave a positive balance. Use `cancel_stream` to return the full remainder. | `reduce_balance` |
 | 49 | `StreamAlreadyCancelled` | `cancel_stream`, `cancel_streams`, or `rescue_stream` was called on a stream already closed out. Distinct from `StreamCancelled`, which reports a blocked mutation on a cancelled stream. | `cancel_stream`, `cancel_streams`, `rescue_stream` |
+| 50 | `NoPendingOwnerTransfer` | No owner transfer is pending. | `accept_admin` |
 
 ### `ngo-registry`
 
