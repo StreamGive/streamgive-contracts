@@ -1610,6 +1610,18 @@ fn country_code_returns_set_cleared_and_unknown_values() {
 }
 
 #[test]
+fn country_code_view_does_not_require_auth() {
+    let (env, client, _admin) = setup();
+    let owner = Address::generate(&env);
+    client.register(&owner, &String::from_str(&env, "Example NGO"));
+    let code = Some(String::from_str(&env, "NG"));
+    client.set_country_code(&owner, &code);
+
+    env.mock_auths(&[]);
+    assert_eq!(client.country_code(&owner), code);
+}
+
+#[test]
 fn set_country_code_stores_valid_code_and_publishes_event() {
     let (env, client, _admin) = setup();
     let owner = Address::generate(&env);
