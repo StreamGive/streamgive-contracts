@@ -148,6 +148,7 @@ returns `NotRegistered`; boolean/list views return empty/false for absent data.
 | `metadata_uri` | `owner: Address` / `Option<String>` | none | — | — |
 | `set_categories` | `owner: Address, categories: u32` / `Result<(), Error>` | owner | `InvalidCategories`, `NotRegistered`, `AlreadyVerified` | `catset` |
 | `categories` | `owner: Address` / `u32` | none | — | — |
+| `country_code` | `owner: Address` / `Option<String>` | none | — | — |
 | `get_ngo` | `owner: Address` / `Result<Ngo, Error>` | none | `NotRegistered` | — |
 | `pending_owner` | `owner: Address` / `Option<Address>` | none | — | — |
 | `is_name_available` | `name: String` / `bool` | none | — | — |

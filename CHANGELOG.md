@@ -10,6 +10,11 @@ This project does not yet follow a formal versioning scheme — each contract's
 
 ## [Unreleased]
 
+### Added
+
+- `ngo-registry`: add a public `country_code(owner)` view that returns `None`
+  for unregistered NGOs or entries without a country code. See issue #656.
+
 ### Fixed
 
 - Documentation: update the Stellar CLI keep-alive examples to use the current

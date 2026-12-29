@@ -2135,6 +2135,12 @@ impl NgoRegistry {
             .unwrap_or(0)
     }
 
+    /// Returns the country code for `owner`, or `None` when the NGO is
+    /// unregistered or has no country code.
+    pub fn country_code(env: Env, owner: Address) -> Option<String> {
+        try_load_ngo(&env, &owner).and_then(|ngo| ngo.country_code)
+    }
+
     /// Reads back an NGO's registry entry, registered or not.
     ///
     /// A verification whose `verified_until` has passed is reported as
